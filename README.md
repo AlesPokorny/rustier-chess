@@ -4,7 +4,7 @@
  - [X] Change board to make / unmake move
  - [X] Quiescence
  - [ ] Proper evaluation function (https://www.chessprogramming.org/Evaluation)
-   - [ ] Move ordering
+   - [X] Move ordering
    - [X] PeSTO
    - [ ] Mobility
      - [X] Basic mobility

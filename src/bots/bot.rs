@@ -5,6 +5,7 @@ use std::{
     time::{Duration, Instant},
 };
 
+use itertools::Itertools;
 use rand::Rng;
 
 use crate::{
@@ -86,6 +87,18 @@ impl Bot {
         (eval_value, legal_moves)
     }
 
+    fn mvv_lva_score(&self, board: &Board, the_move: &Move) -> i32 {
+        match board.get_piece_on_square(&the_move.get_destination()) {
+            Some(victim) => {
+                let attacker_value = board
+                    .get_piece_on_square(&the_move.get_origin())
+                    .map_or(0, |attacker| self.piece_values[attacker.piece]);
+                self.piece_values[victim.piece] * 10 - attacker_value
+            }
+            None => 0,
+        }
+    }
+
     fn quiescence(
         &mut self,
         mut alpha: i32,
@@ -114,6 +127,7 @@ impl Bot {
             .filter(|legal_move| {
                 board.colors[board.state.opponent].read_square(&legal_move.get_destination())
             })
+            .sorted_by_key(|the_move| -self.mvv_lva_score(board, the_move))
             .collect();
 
         for new_move in capture_moves {
@@ -160,7 +174,7 @@ impl Bot {
         }
 
         let mut nodes_checked = 0;
-        let legal_moves = board.get_legal_moves(move_gen_masks, hasher);
+        let mut legal_moves = board.get_legal_moves(move_gen_masks, hasher);
         if legal_moves.is_empty() {
             return if board.is_check(move_gen_masks) {
                 (-CHECKMATE_SCORE, 1)
@@ -168,6 +182,9 @@ impl Bot {
                 (0, 1)
             };
         }
+
+        legal_moves.sort_by_key(|the_move| -self.mvv_lva_score(board, the_move));
+
         for new_move in legal_moves.iter() {
             let unmake_move_helper = board.make_move(new_move, hasher);
             let (opponent_score, nodes) =
@@ -304,6 +321,25 @@ impl Default for Bot {
 #[cfg(test)]
 mod test_bot_evaluation {
     use super::*;
+
+    #[test]
+    fn scratch_does_bot_avoid_qxd2_blunder() {
+        let move_gen_masks = MoveGenMasks::load();
+        let hasher = ZobristHasher::load();
+        // Position right after 27.Kh2, black to move. ...Qxd2 walks into
+        // 28.Rxg7+ Kf8 29.Qe7#. Does the current engine still pick it?
+        let mut board = Board::from_fen(
+            "3r2k1/pQ2R1pp/8/2Pp4/3p4/P6P/3P1PPK/3q4 b - - 0 27",
+            &hasher,
+        )
+        .unwrap();
+        let mut bot = Bot::with_depth(6, TimeControl::max());
+
+        let best_move = bot
+            .get_best_move(&mut board, &move_gen_masks, &hasher)
+            .unwrap();
+        println!("chosen move: {}", best_move.to_long_string());
+    }
 
     #[test]
     fn test_get_best_move_on_terminal_position_returns_none() {
