@@ -1,5 +1,10 @@
 use crate::types::piece::Color;
 
+const ASSUMED_GAME_LENGTH: u32 = 50;
+const MIN_MOVES_TO_GO: u32 = 15;
+const SAFETY_BUFFER_MS: u32 = 50;
+const MAX_CLOCK_FRACTION: u32 = 4;
+
 pub struct TimeControl {
     wtime: u32,
     btime: u32,
@@ -19,14 +24,26 @@ impl TimeControl {
         }
     }
 
-    pub fn get_move_time(&self, turn: &usize) -> u32 {
+    pub fn get_move_time(&self, turn: &usize, moves_played: u16) -> u32 {
         if let Some(move_time) = self.move_time {
             return move_time;
         }
-        if turn == &Color::WHITE {
-            return self.wtime / 40 + self.winc / 2;
-        }
-        self.btime / 40 + self.binc / 2
+
+        let (time, inc) = if turn == &Color::WHITE {
+            (self.wtime, self.winc)
+        } else {
+            (self.btime, self.binc)
+        };
+
+        let usable_time = time.saturating_sub(SAFETY_BUFFER_MS);
+        let moves_to_go = ASSUMED_GAME_LENGTH
+            .saturating_sub(moves_played as u32)
+            .max(MIN_MOVES_TO_GO);
+
+        let budget = usable_time / moves_to_go + inc / 4 * 3;
+        let hard_cap = usable_time / MAX_CLOCK_FRACTION;
+
+        budget.min(hard_cap)
     }
 
     pub fn max() -> Self {
@@ -42,5 +59,45 @@ impl TimeControl {
     #[cfg(test)]
     pub fn set_move_time(&mut self, move_time: u32) {
         self.move_time = Some(move_time);
+    }
+}
+
+#[cfg(test)]
+mod test_time_control {
+    use super::*;
+
+    #[test]
+    fn explicit_move_time_is_used_verbatim() {
+        let time_control = TimeControl::new(60_000, 60_000, 0, 0, Some(1234));
+        assert_eq!(time_control.get_move_time(&Color::WHITE, 10), 1234);
+    }
+
+    #[test]
+    fn gives_more_time_per_move_in_a_long_endgame() {
+        let time_control = TimeControl::new(60_000, 60_000, 0, 0, None);
+        let early = time_control.get_move_time(&Color::WHITE, 1);
+        let late = time_control.get_move_time(&Color::WHITE, 100);
+        assert!(late > early);
+    }
+
+    #[test]
+    fn increment_increases_the_budget() {
+        let no_inc = TimeControl::new(60_000, 60_000, 0, 0, None);
+        let with_inc = TimeControl::new(60_000, 60_000, 2_000, 0, None);
+        assert!(with_inc.get_move_time(&Color::WHITE, 1) > no_inc.get_move_time(&Color::WHITE, 1));
+    }
+
+    #[test]
+    fn hard_cap_limits_a_single_move_even_with_a_huge_increment() {
+        let time_control = TimeControl::new(10_000, 10_000, 100_000, 0, None);
+        let move_time = time_control.get_move_time(&Color::WHITE, 1);
+        assert!(move_time <= 10_000 / MAX_CLOCK_FRACTION);
+    }
+
+    #[test]
+    fn never_overflows_or_panics_on_extreme_uci_input() {
+        let time_control = TimeControl::new(u32::MAX, u32::MAX, u32::MAX, u32::MAX, None);
+        time_control.get_move_time(&Color::WHITE, 0);
+        time_control.get_move_time(&Color::BLACK, u16::MAX);
     }
 }

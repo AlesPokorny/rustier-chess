@@ -69,7 +69,7 @@ impl UCIGame {
         match command {
             "debug" => (),
             "go" => self.uci_go(input),
-            "is_ready" => self.uci_is_ready(),
+            "isready" => self.uci_is_ready(),
             "ponderhit" => (), // later (or never)
             "position" => self.uci_position(input),
             "setoption" => (), // later

@@ -202,7 +202,9 @@ impl Bot {
         }
 
         let move_start = Instant::now();
-        let move_max_time = self.time_control.get_move_time(&board.state.turn) as u128;
+        let move_max_time =
+            self.time_control
+                .get_move_time(&board.state.turn, board.state.full_moves) as u128;
         println!("info time for move {}", move_max_time);
         let time_thread = thread::spawn(move || loop {
             if move_start.elapsed().as_millis() > move_max_time {
