@@ -65,33 +65,25 @@ impl Bot {
         board: &mut Board,
         move_gen_masks: &MoveGenMasks,
         hasher: &ZobristHasher,
-    ) -> i32 {
+    ) -> (i32, Vec<Move>) {
+        let legal_moves = board.get_legal_moves(move_gen_masks, hasher);
         if let Some(eval_value) = self.evaluation_cache.get(&board.zobrist) {
-            return *eval_value;
+            return (*eval_value, legal_moves);
         }
         let mut eval_value = 0;
-        let n_legal_moves = self.get_number_of_moves(board, move_gen_masks, hasher);
-        if n_legal_moves == 0 {
+        
+        if legal_moves.is_empty() {
             if board.is_check(move_gen_masks) {
-                return -CHECKMATE_SCORE;
+                return (-CHECKMATE_SCORE, legal_moves);
             } else {
-                return 0;
+                return (0, legal_moves);
             }
         }
         eval_value += self.pesto.calculate_score(board);
-        eval_value += n_legal_moves;
+        eval_value += legal_moves.len() as i32;
         self.evaluation_cache.insert(board.zobrist, eval_value);
 
-        eval_value
-    }
-
-    fn get_number_of_moves(
-        &self,
-        board: &mut Board,
-        move_gen_masks: &MoveGenMasks,
-        hasher: &ZobristHasher,
-    ) -> i32 {
-        board.get_legal_moves(move_gen_masks, hasher).len() as i32
+        (eval_value, legal_moves)
     }
 
     fn quiescence(
@@ -105,7 +97,7 @@ impl Bot {
         if UCI_STOP.load(Ordering::Relaxed) {
             return (0, 0);
         }
-        let mut best_value = self.evaluate_position(board, move_gen_masks, hasher);
+        let (mut best_value, legal_moves) = self.evaluate_position(board, move_gen_masks, hasher);
 
         if best_value >= beta {
             return (best_value, 1);
@@ -117,7 +109,12 @@ impl Bot {
             alpha = best_value;
         }
 
-        let capture_moves = board.get_capture_moves(move_gen_masks, hasher);
+        let capture_moves: Vec<Move> = legal_moves
+            .into_iter()
+            .filter(|legal_move| {
+                board.colors[board.state.opponent].read_square(&legal_move.get_destination())
+            })
+            .collect();
 
         for new_move in capture_moves {
             let unmake_move_helper = board.make_move(&new_move, hasher);
@@ -323,6 +320,28 @@ mod test_bot_evaluation {
 
         let best_move = bot.get_best_move(&mut board, &move_gen_masks, &hasher);
         assert!(best_move.is_none());
+    }
+
+    #[test]
+    fn quiescence_explores_available_captures() {
+        let move_gen_masks = MoveGenMasks::load();
+        let hasher = ZobristHasher::load();
+        // White pawn on e4 can capture the undefended black knight on d5.
+        let mut board = Board::from_fen(
+            "rnbqkbnr/ppp1pppp/8/3n4/4P3/8/PPPP1PPP/RNBQKBNR w KQkq - 0 1",
+            &hasher,
+        )
+        .unwrap();
+        let mut bot = Bot::default();
+
+        let (_score, nodes_checked) =
+            bot.quiescence(MIN_VALUE, MAX_VALUE, &mut board, &move_gen_masks, &hasher);
+
+        assert!(
+            nodes_checked > 1,
+            "quiescence should have recursed into the available e4xd5 capture, \
+            but only visited the root node"
+        );
     }
 
     #[test]

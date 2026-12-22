@@ -71,19 +71,6 @@ impl Board {
         self.all_pieces = self.colors[0] | self.colors[1];
     }
 
-    pub fn get_capture_moves(
-        &mut self,
-        move_gen_masks: &MoveGenMasks,
-        hasher: &ZobristHasher,
-    ) -> Vec<Move> {
-        self.get_legal_moves(move_gen_masks, hasher)
-            .into_iter()
-            .filter(|legal_move| {
-                self.colors[self.state.turn].read_square(&legal_move.get_destination())
-            })
-            .collect()
-    }
-
     pub fn is_check(&self, move_gen_masks: &MoveGenMasks) -> bool {
         let king_square = self.pieces[self.state.turn][Pieces::KING].get_one();
         is_square_in_check(&king_square, self, move_gen_masks)
