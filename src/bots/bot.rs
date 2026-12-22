@@ -165,7 +165,11 @@ impl Bot {
         let mut nodes_checked = 0;
         let legal_moves = board.get_legal_moves(move_gen_masks, hasher);
         if legal_moves.len() == 0 {
-            return (-CHECKMATE_SCORE, 1);
+            return if board.is_check(move_gen_masks) {
+                (-CHECKMATE_SCORE, 1)
+            } else {
+                (0, 1)
+            };
         }
         for new_move in legal_moves.iter() {
             let unmake_move_helper = board.make_move(&new_move, hasher);
@@ -192,7 +196,11 @@ impl Bot {
         board: &mut Board,
         move_gen_masks: &MoveGenMasks,
         hasher: &ZobristHasher,
-    ) -> Move {
+    ) -> Option<Move> {
+        if board.get_legal_moves(move_gen_masks, hasher).is_empty() {
+            return None;
+        }
+
         let move_start = Instant::now();
         let move_max_time = self.time_control.get_move_time(&board.state.turn) as u128;
         println!("info time for move {}", move_max_time);
@@ -214,7 +222,9 @@ impl Bot {
                 self.get_best_move_for_depth(depth, board, move_gen_masks, hasher);
 
             if best_score == CHECKMATE_SCORE {
-                return best_move;
+                UCI_STOP.store(true, Ordering::Relaxed);
+                time_thread.join().unwrap();
+                return Some(best_move);
             }
 
             if UCI_STOP.load(Ordering::Relaxed) {
@@ -224,7 +234,10 @@ impl Bot {
         }
         UCI_STOP.store(true, Ordering::Relaxed);
         time_thread.join().unwrap();
-        results.into_iter().filter(|the_move| the_move != &Move::new()).last().unwrap()
+        results
+            .into_iter()
+            .filter(|the_move| the_move != &Move::new())
+            .last()
     }
 
     pub fn get_best_move_for_depth(
@@ -295,6 +308,22 @@ mod test_bot_evaluation {
     use super::*;
 
     #[test]
+    fn test_get_best_move_on_terminal_position_returns_none() {
+        let move_gen_masks = MoveGenMasks::load();
+        let hasher = ZobristHasher::load();
+        // Checkmate: no legal moves for black.
+        let mut board = Board::from_fen(
+            "rnb1kbnr/pppp1ppp/8/4p3/6Pq/5P2/PPPPP2P/RNBQKBNR w KQkq - 1 3",
+            &hasher,
+        )
+        .unwrap();
+        let mut bot = Bot::with_depth(3, TimeControl::max());
+
+        let best_move = bot.get_best_move(&mut board, &move_gen_masks, &hasher);
+        assert!(best_move.is_none());
+    }
+
+    #[test]
     fn test_b() {
         let move_gen_masks = MoveGenMasks::load();
         let hasher = ZobristHasher::load();
@@ -306,7 +335,9 @@ mod test_bot_evaluation {
         let mut time_control = TimeControl::max();
         time_control.set_move_time(300);
         let mut bot = Bot::with_depth(5, time_control);
-        let best_move = bot.get_best_move(&mut board, &move_gen_masks, &hasher);
+        let best_move = bot
+            .get_best_move(&mut board, &move_gen_masks, &hasher)
+            .unwrap();
         println!("{}", best_move.to_long_string())
     }
 
@@ -317,7 +348,9 @@ mod test_bot_evaluation {
         let mut board = Board::from_fen("k7/5R2/6Q1/8/8/8/8/5K2 b - - 0 1", &hasher).unwrap();
         let mut bot = Bot::with_depth(10, TimeControl::new(0, 0, 0, 0, Some(10)));
 
-        let the_move = bot.get_best_move(&mut board, &move_gen_masks, &hasher);
+        let the_move = bot
+            .get_best_move(&mut board, &move_gen_masks, &hasher)
+            .unwrap();
         println!("{}", the_move);
 
         // let moves = board.get_legal_moves(&move_gen_masks, &hasher);

@@ -26,7 +26,9 @@ fn main() {
 
     let now = Instant::now();
     for _ in 0..20 {
-        let best_move = bot.get_best_move(&mut board, &move_gen_masks, &hasher);
+        let best_move = bot
+            .get_best_move(&mut board, &move_gen_masks, &hasher)
+            .unwrap();
         board.make_move(&best_move, &hasher);
         UCI_STOP.store(false, Ordering::Relaxed);
     }

@@ -112,11 +112,17 @@ impl UCIGame {
 
         self.bot.set_time_control(time_control);
 
-        let bot_move = self
+        match self
             .bot
-            .get_best_move(&mut self.board, &self.move_gen_masks, &self.hasher);
-        self.board.make_move(&bot_move, &self.hasher);
-        println!("bestmove {}", bot_move.to_long_string());
+            .get_best_move(&mut self.board, &self.move_gen_masks, &self.hasher)
+        {
+            Some(bot_move) => {
+                self.board.make_move(&bot_move, &self.hasher);
+                println!("bestmove {}", bot_move.to_long_string());
+            }
+            // no legal moves: game is already over (checkmate/stalemate)
+            None => println!("bestmove 0000"),
+        }
     }
 
     fn uci_uci(&self) {

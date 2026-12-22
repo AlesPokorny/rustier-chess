@@ -140,12 +140,16 @@ impl ZobristHasher {
             };
             let file = square.get_file();
             if file == 0 {
-                mask.shift_right(1).read_square(&square);
-                return self.array[772 + file as usize];
+                if mask.shift_right(1).read_square(&square) {
+                    return self.array[772 + file as usize];
+                }
+                return ZobristHash::new(0);
             }
             if file == 7 {
-                mask.shift_left(1).read_square(&square);
-                return self.array[772 + file as usize];
+                if mask.shift_left(1).read_square(&square) {
+                    return self.array[772 + file as usize];
+                }
+                return ZobristHash::new(0);
             }
             if (mask.shift_left(1) | mask.shift_right(1)).read_square(&square) {
                 return self.array[772 + square.get_file() as usize];
