@@ -27,7 +27,7 @@ pub fn get_pawn_moves(square: Square, board: &Board) -> Vec<Move> {
         let new_move = Move::from_origin_and_destination(&new_square, &square);
         if !(1..=6).contains(&new_square.get_rank()) {
             for piece in PROMOTION_PIECES {
-                let mut promotion_move = new_move.clone();
+                let mut promotion_move = new_move;
                 promotion_move.set_promotion(piece);
                 moves.push(promotion_move);
             }
@@ -64,7 +64,7 @@ pub fn get_pawn_moves(square: Square, board: &Board) -> Vec<Move> {
             let new_move = Move::from_origin_and_destination(&attacking_square, &square);
             if !(1..=6).contains(&new_rank) {
                 for piece in PROMOTION_PIECES {
-                    let mut promotion_move = new_move.clone();
+                    let mut promotion_move = new_move;
                     promotion_move.set_promotion(piece);
                     moves.push(promotion_move);
                 }

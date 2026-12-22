@@ -45,9 +45,9 @@ impl Board {
         self.position_history[(pos_history_len - self.state.half_moves as usize)..pos_history_len]
             .iter()
             .filter(|history| history == &&self.zobrist)
-            .collect::<Vec<&ZobristHash>>()
-            .len()
-            >= 3
+            .take(3)
+            .count()
+            == 3
     }
 
     pub fn clear_piece(&mut self, square: &Square, piece: usize, color: usize) {
@@ -81,6 +81,7 @@ impl Board {
         move_gen_masks: &MoveGenMasks,
         hasher: &ZobristHasher,
     ) -> Vec<Move> {
+        #[allow(clippy::unnecessary_filter_map)]
         let all_moves: Vec<Move> = get_all_moves(self, move_gen_masks)
             .into_iter()
             .filter_map(|the_move| {

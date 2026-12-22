@@ -4,10 +4,11 @@ use crate::{
 };
 use std::{
     fmt::{self, Display},
+    hash::{Hash, Hasher},
     str::FromStr,
 };
 
-#[derive(Clone, Copy, Hash)]
+#[derive(Clone, Copy)]
 /// bit 0..5     destination
 /// bit 6..11    origin
 /// bit 12..13   promotion piece (0 queen, 1 rook, 2 bishop, 3 knight)
@@ -88,7 +89,7 @@ impl Move {
         output
     }
 
-    pub fn to_long_string(&self) -> String {
+    pub fn to_long_string(self) -> String {
         let origin = self.get_origin();
         let destination = self.get_destination();
         let mut output = "".to_owned();
@@ -118,6 +119,12 @@ impl PartialEq for Move {
 }
 
 impl Eq for Move {}
+
+impl Hash for Move {
+    fn hash<H: Hasher>(&self, state: &mut H) {
+        state.write_u16(self.0 & 0x3FFF);
+    }
+}
 
 impl Default for Move {
     fn default() -> Self {

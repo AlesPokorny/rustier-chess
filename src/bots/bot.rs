@@ -71,7 +71,7 @@ impl Bot {
             return (*eval_value, legal_moves);
         }
         let mut eval_value = 0;
-        
+
         if legal_moves.is_empty() {
             if board.is_check(move_gen_masks) {
                 return (-CHECKMATE_SCORE, legal_moves);
@@ -161,7 +161,7 @@ impl Bot {
 
         let mut nodes_checked = 0;
         let legal_moves = board.get_legal_moves(move_gen_masks, hasher);
-        if legal_moves.len() == 0 {
+        if legal_moves.is_empty() {
             return if board.is_check(move_gen_masks) {
                 (-CHECKMATE_SCORE, 1)
             } else {
@@ -169,7 +169,7 @@ impl Bot {
             };
         }
         for new_move in legal_moves.iter() {
-            let unmake_move_helper = board.make_move(&new_move, hasher);
+            let unmake_move_helper = board.make_move(new_move, hasher);
             let (opponent_score, nodes) =
                 self.alpha_beta(board, move_gen_masks, hasher, -beta, -alpha, depth - 1);
             let score = -opponent_score;
@@ -235,8 +235,7 @@ impl Bot {
         time_thread.join().unwrap();
         results
             .into_iter()
-            .filter(|the_move| the_move != &Move::new())
-            .last()
+            .rfind(|the_move| the_move != &Move::new())
     }
 
     pub fn get_best_move_for_depth(
