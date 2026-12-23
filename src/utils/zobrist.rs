@@ -1,5 +1,5 @@
 use std::{
-    hash::{Hash, Hasher},
+    hash::{BuildHasherDefault, Hash, Hasher},
     ops::{BitXor, BitXorAssign},
 };
 
@@ -12,6 +12,8 @@ use crate::{
 };
 
 use super::polyglot_array::POLYGLOT_RAND_ARRAY;
+
+pub type ZobristBuildHasher = BuildHasherDefault<ZobristHash>;
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct ZobristHash(pub u64);

@@ -4,7 +4,9 @@ use std::ops::{Add, Sub};
 use std::str::FromStr;
 
 use crate::moves::move_mask_gen::MoveGenMasks;
-use crate::moves::moves_calculation::{get_all_moves, is_square_in_check};
+use crate::moves::moves_calculation::{
+    get_all_moves, get_check_info, get_king_danger_squares, get_pin_masks, is_square_in_check,
+};
 use crate::moves::moves_utils::{Move, UnmakeMoveHelper};
 use crate::types::state::{
     BLACK_LONG_ROOK_STARTING_MASK, BLACK_SHORT_ROOK_STARTING_MASK, WHITE_LONG_ROOK_STARTING_MASK,
@@ -42,7 +44,8 @@ impl Board {
         if self.state.half_moves < 6 {
             return false;
         }
-        self.position_history[(pos_history_len - self.state.half_moves as usize)..pos_history_len]
+        let window_start = pos_history_len.saturating_sub(self.state.half_moves as usize);
+        self.position_history[window_start..pos_history_len]
             .iter()
             .filter(|history| history == &&self.zobrist)
             .take(3)
@@ -81,30 +84,62 @@ impl Board {
         move_gen_masks: &MoveGenMasks,
         hasher: &ZobristHasher,
     ) -> Vec<Move> {
-        #[allow(clippy::unnecessary_filter_map)]
-        let all_moves: Vec<Move> = get_all_moves(self, move_gen_masks)
-            .into_iter()
-            .filter_map(|the_move| {
-                let unmake_move_helper = self.make_move(&the_move, hasher);
+        let (checkers, check_mask) = get_check_info(self, move_gen_masks);
+        let pin_masks = get_pin_masks(self);
+        let king_danger_squares = get_king_danger_squares(self, move_gen_masks);
+        let king_square = self.pieces[self.state.turn][Pieces::KING].get_one();
 
-                // this turn changing is dumb. Can I make it better?
+        let mut legal_moves: Vec<Move> = Vec::with_capacity(48);
+
+        for the_move in get_all_moves(self, move_gen_masks) {
+            let origin = the_move.get_origin();
+            let destination = the_move.get_destination();
+
+            if origin == king_square {
+                if the_move.special_move() == 3 {
+                    legal_moves.push(the_move); // castling: already fully validated by get_castling_moves
+                    continue;
+                }
+                if !king_danger_squares.read_square(&destination) {
+                    legal_moves.push(the_move);
+                }
+                continue;
+            }
+
+            if checkers >= 2 {
+                continue; // only king moves can resolve a double check
+            }
+
+            let is_en_passant_capture = self.state.en_passant == Some(destination)
+                && self.pieces[self.state.turn][Pieces::PAWN].read_square(&origin);
+
+            if is_en_passant_capture {
+                let unmake_move_helper = self.make_move(&the_move, hasher);
                 self.state.change_turn();
-                if !is_square_in_check(
+                let still_in_check = is_square_in_check(
                     &self.pieces[self.state.turn][Pieces::KING].get_one(),
                     self,
                     move_gen_masks,
-                ) {
-                    self.state.change_turn();
-                    self.unmake_move(unmake_move_helper);
-                    return Some(the_move);
-                }
+                );
                 self.state.change_turn();
                 self.unmake_move(unmake_move_helper);
-                None
-            })
-            .collect();
 
-        all_moves
+                if !still_in_check {
+                    legal_moves.push(the_move);
+                }
+                continue;
+            }
+
+            if !check_mask.read_square(&destination) {
+                continue;
+            }
+
+            if pin_masks[origin.as_usize()].read_square(&destination) {
+                legal_moves.push(the_move);
+            }
+        }
+
+        legal_moves
     }
 
     pub fn make_move(&mut self, the_move: &Move, hasher: &ZobristHasher) -> UnmakeMoveHelper {

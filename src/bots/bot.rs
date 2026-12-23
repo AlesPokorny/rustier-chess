@@ -16,7 +16,7 @@ use crate::{
     bots::openings::OpeningBook,
     moves::{move_mask_gen::MoveGenMasks, moves_utils::Move},
     types::piece::PIECE_VALUES_SETTING,
-    utils::zobrist::{ZobristHash, ZobristHasher},
+    utils::zobrist::{ZobristBuildHasher, ZobristHash, ZobristHasher},
 };
 
 use super::{pesto::PeSTO, time_control::TimeControl};
@@ -41,8 +41,8 @@ struct TranspositionEntry {
 }
 
 pub struct Bot {
-    evaluation_cache: HashMap<ZobristHash, i32>,
-    transposition_table: HashMap<ZobristHash, TranspositionEntry>,
+    evaluation_cache: HashMap<ZobristHash, i32, ZobristBuildHasher>,
+    transposition_table: HashMap<ZobristHash, TranspositionEntry, ZobristBuildHasher>,
     piece_values: [i32; 6],
     max_depth: u8,
     pesto: PeSTO,
@@ -59,8 +59,14 @@ impl Bot {
             piece_values[piece] = value;
         }
         Self {
-            evaluation_cache: HashMap::with_capacity(1000),
-            transposition_table: HashMap::with_capacity(1000),
+            evaluation_cache: HashMap::with_capacity_and_hasher(
+                1000,
+                ZobristBuildHasher::default(),
+            ),
+            transposition_table: HashMap::with_capacity_and_hasher(
+                1000,
+                ZobristBuildHasher::default(),
+            ),
             piece_values,
             max_depth,
             pesto: PeSTO::default(),
@@ -398,8 +404,14 @@ impl Default for Bot {
             piece_values[piece] = value;
         }
         Self {
-            evaluation_cache: HashMap::with_capacity(1000),
-            transposition_table: HashMap::with_capacity(1000),
+            evaluation_cache: HashMap::with_capacity_and_hasher(
+                1000,
+                ZobristBuildHasher::default(),
+            ),
+            transposition_table: HashMap::with_capacity_and_hasher(
+                1000,
+                ZobristBuildHasher::default(),
+            ),
             piece_values,
             max_depth: 32,
             pesto: PeSTO::default(),

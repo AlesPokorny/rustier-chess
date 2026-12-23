@@ -1,15 +1,13 @@
 use std::io::{ErrorKind, Read};
-use std::{collections::HashMap, fs::File, hash::BuildHasherDefault, io::BufReader};
+use std::{collections::HashMap, fs::File, io::BufReader};
 
 use rand::rngs::ThreadRng;
 use rand::RngExt;
 
 use crate::moves::moves_utils::PolyglotMove;
-use crate::utils::zobrist::ZobristHash;
+use crate::utils::zobrist::{ZobristBuildHasher, ZobristHash};
 
 const OPENING_BOOK_PATH: &str = "./data/openings/book.bin";
-
-type ZobristBuildHasher = BuildHasherDefault<ZobristHash>;
 
 pub struct BookEntry {
     polyglot_move: PolyglotMove,

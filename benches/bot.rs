@@ -11,15 +11,7 @@ fn main() {
     let hasher = ZobristHasher::load();
     let move_gen_masks = MoveGenMasks::load();
     let mut board = Board::new(&hasher);
-    let mut bot = Bot::with_depth(7, TimeControl::max());
-
-    let now = Instant::now();
-    let _ = bot.get_best_move(&mut board, &move_gen_masks, &hasher);
-    let secs = now.elapsed().as_secs_f64();
-
-    println!("Search depth 7 took {} seconds", secs);
-
-    let mut bot = Bot::with_depth(5, TimeControl::max());
+    let mut bot = Bot::with_depth(6, TimeControl::max());
 
     let now = Instant::now();
     for _ in 0..20 {
@@ -30,5 +22,5 @@ fn main() {
     }
 
     let secs = now.elapsed().as_secs_f64();
-    println!("Playing 8 moves depth 5 took {} seconds", secs);
+    println!("Playing 8 moves depth 6 took {} seconds", secs);
 }

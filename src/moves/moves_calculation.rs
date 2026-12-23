@@ -11,6 +11,178 @@ const CASTLING_BLACK_LONG_CHECKING: BitBoard = BitBoard(0x1C00000000000000);
 const CASTLING_BLACK_LONG_BLOCKING: BitBoard = BitBoard(0xE00000000000000);
 const CASTLING_BLACK_SHORT: BitBoard = BitBoard(0x6000000000000000);
 const PROMOTION_PIECES: [usize; 4] = [Pieces::QUEEN, Pieces::KNIGHT, Pieces::ROOK, Pieces::BISHOP];
+const ROOK_DIRECTIONS: [(i8, i8); 4] = [(1, 0), (-1, 0), (0, 1), (0, -1)];
+const BISHOP_DIRECTIONS: [(i8, i8); 4] = [(1, 1), (1, -1), (-1, 1), (-1, -1)];
+
+pub fn get_king_danger_squares(board: &Board, move_gen_masks: &MoveGenMasks) -> BitBoard {
+    let king_square = board.pieces[board.state.turn][Pieces::KING].get_one();
+    let occupancy = board.all_pieces ^ BitBoard::zeros_with_one_bit(&king_square);
+    let opponent = board.pieces[board.state.opponent];
+
+    let mut danger = BitBoard::zeros();
+
+    for square in opponent[Pieces::KNIGHT].get_ones() {
+        danger |= move_gen_masks.knight_moves[square.as_usize()];
+    }
+
+    for square in opponent[Pieces::KING].get_ones() {
+        danger |= move_gen_masks.king_moves[square.as_usize()];
+    }
+
+    for square in (opponent[Pieces::ROOK] | opponent[Pieces::QUEEN]).get_ones() {
+        let magic = &ROOK_MAGICS[square.as_usize()];
+        danger |= move_gen_masks.rook_moves[square.as_usize()][magic.get_index(occupancy)];
+    }
+
+    for square in (opponent[Pieces::BISHOP] | opponent[Pieces::QUEEN]).get_ones() {
+        let magic = &BISHOP_MAGICS[square.as_usize()];
+        danger |= move_gen_masks.bishop_moves[square.as_usize()][magic.get_index(occupancy)];
+    }
+
+    let pawn_direction: i8 = if board.state.opponent == Color::WHITE {
+        1
+    } else {
+        -1
+    };
+    for square in opponent[Pieces::PAWN].get_ones() {
+        for offset in [7_i8, 9] {
+            let new_bit = square.as_u8() as i8 + pawn_direction * offset;
+            if !(0..64).contains(&new_bit) {
+                continue;
+            }
+            let attacked_square = Square::new(new_bit as u8);
+            if (square.get_rank() as i8 - attacked_square.get_rank() as i8).abs() != 1 {
+                continue;
+            }
+            danger.set_one(&attacked_square);
+        }
+    }
+
+    danger
+}
+
+fn get_squares_between(from: &Square, to: &Square) -> BitBoard {
+    let file_step = (to.get_file() as i8 - from.get_file() as i8).signum();
+    let rank_step = (to.get_rank() as i8 - from.get_rank() as i8).signum();
+
+    let mut result_board = BitBoard::zeros();
+    let mut file = from.get_file() as i8 + file_step;
+    let mut rank = from.get_rank() as i8 + rank_step;
+
+    while (file, rank) != (to.get_file() as i8, to.get_rank() as i8) {
+        result_board.set_one(&Square::new((rank * 8 + file) as u8));
+        file += file_step;
+        rank += rank_step;
+    }
+
+    result_board
+}
+
+pub fn get_check_info(board: &Board, move_gen_masks: &MoveGenMasks) -> (u8, BitBoard) {
+    let king_square = board.pieces[board.state.turn][Pieces::KING].get_one();
+    let opponent = board.pieces[board.state.opponent];
+
+    let mut checkers = 0_u8;
+    let mut check_mask = BitBoard::zeros();
+
+    for square in
+        (move_gen_masks.knight_moves[king_square.as_usize()] & opponent[Pieces::KNIGHT]).get_ones()
+    {
+        checkers += 1;
+        check_mask.set_one(&square);
+    }
+
+    let pawn_direction: i8 = if board.state.turn == Color::WHITE {
+        1
+    } else {
+        -1
+    };
+    for offset in [7_i8, 9] {
+        let new_bit = king_square.as_u8() as i8 + pawn_direction * offset;
+        if !(0..64).contains(&new_bit) {
+            continue;
+        }
+        let attacking_square = Square::new(new_bit as u8);
+        if (king_square.get_rank() as i8 - attacking_square.get_rank() as i8).abs() != 1 {
+            continue;
+        }
+        if opponent[Pieces::PAWN].read_square(&attacking_square) {
+            checkers += 1;
+            check_mask.set_one(&attacking_square);
+        }
+    }
+
+    let rook_checkers = get_rook_move_mask(&king_square, board, move_gen_masks)
+        & (opponent[Pieces::ROOK] | opponent[Pieces::QUEEN]);
+    for checker_square in rook_checkers.get_ones() {
+        checkers += 1;
+        check_mask |= get_squares_between(&king_square, &checker_square);
+        check_mask.set_one(&checker_square);
+    }
+
+    let bishop_checkers = get_bishop_move_mask(&king_square, board, move_gen_masks)
+        & (opponent[Pieces::BISHOP] | opponent[Pieces::QUEEN]);
+    for checker_square in bishop_checkers.get_ones() {
+        checkers += 1;
+        check_mask |= get_squares_between(&king_square, &checker_square);
+        check_mask.set_one(&checker_square);
+    }
+
+    if checkers == 0 {
+        check_mask = BitBoard::new(u64::MAX);
+    }
+
+    (checkers, check_mask)
+}
+
+pub fn get_pin_masks(board: &Board) -> [BitBoard; 64] {
+    let mut pin_masks = [BitBoard::new(u64::MAX); 64];
+    let king_square = board.pieces[board.state.turn][Pieces::KING].get_one();
+    let own = board.colors[board.state.turn];
+    let opponent = board.pieces[board.state.opponent];
+
+    for (directions, sliders) in [
+        (
+            ROOK_DIRECTIONS,
+            opponent[Pieces::ROOK] | opponent[Pieces::QUEEN],
+        ),
+        (
+            BISHOP_DIRECTIONS,
+            opponent[Pieces::BISHOP] | opponent[Pieces::QUEEN],
+        ),
+    ] {
+        for direction in directions {
+            let mut file = king_square.get_file() as i8 + direction.0;
+            let mut rank = king_square.get_rank() as i8 + direction.1;
+            let mut blocker: Option<Square> = None;
+
+            while (0..8).contains(&file) && (0..8).contains(&rank) {
+                let square = Square::new((rank * 8 + file) as u8);
+
+                if own.read_square(&square) {
+                    if blocker.is_some() {
+                        break; // a second own piece blocks the ray: no pin possible
+                    }
+                    blocker = Some(square);
+                } else if board.all_pieces.read_square(&square) {
+                    if let Some(pinned_square) = blocker {
+                        if sliders.read_square(&square) {
+                            pin_masks[pinned_square.as_usize()] =
+                                get_squares_between(&king_square, &square)
+                                    | BitBoard::zeros_with_one_bit(&square);
+                        }
+                    }
+                    break;
+                }
+
+                file += direction.0;
+                rank += direction.1;
+            }
+        }
+    }
+
+    pin_masks
+}
 
 // TODO: Clean this shit up
 pub fn get_pawn_moves(square: Square, board: &Board) -> Vec<Move> {
