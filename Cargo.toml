@@ -8,7 +8,7 @@ authors = ["Ales"]
 serde_derive = "1.0.217"
 serde = "1.0.217"
 bincode = "1.3.3"
-rand = "0.9.0"
+rand = "0.10.5"
 rayon = "1.10.0"
 itertools = "0.14.0"
 

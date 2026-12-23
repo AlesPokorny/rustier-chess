@@ -13,7 +13,7 @@
  - [ ] UCI (https://www.wbec-ridderkerk.nl/html/UCIProtocol.html)
    - [X] ish
    - [ ] properly
- - [ ] Opening tables
+ - [X] Opening tables
  - [ ] Syzygy endgame tables
  - [X] Repetition draw
  - [X] Checkmate

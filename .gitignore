@@ -3,3 +3,5 @@
 .vscode/
 flamegraph.svg
 rustier-chess-bin*.*
+
+data/openings/book.bin

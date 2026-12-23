@@ -1,4 +1,5 @@
 use crate::{
+    board::Board,
     types::{bitboard::BitBoard, piece::Pieces, square::Square, state::Castling},
     utils::zobrist::ZobristHash,
 };
@@ -7,6 +8,9 @@ use std::{
     hash::{Hash, Hasher},
     str::FromStr,
 };
+
+#[derive(Clone, Copy)]
+pub struct PolyglotMove(pub u16);
 
 #[derive(Clone, Copy)]
 /// bit 0..5     destination
@@ -108,6 +112,53 @@ impl Move {
             _ => panic!("Unexpected promotion piece {}", self.get_promotion_piece()),
         };
         output.push_str(promotion_piece);
+        output
+    }
+
+    pub fn from_polyglot_move(polyglot_move: &PolyglotMove, board: &Board) -> Self {
+        let origin = Square::new(((polyglot_move.0 & 0xfc0) >> 6) as u8);
+        let raw_destination = Square::new((polyglot_move.0 & 0x3f) as u8);
+        let promotion = (polyglot_move.0 & 0x7000) >> 12;
+
+        let moving_piece = board
+            .get_piece_on_square(&origin)
+            .expect("Polyglot move origin square has no piece");
+
+        // polyglot encodes castling as "king captures own rook"
+        let is_castling = moving_piece.piece == Pieces::KING
+            && match board.get_piece_on_square(&raw_destination) {
+                Some(target) => target.piece == Pieces::ROOK && target.color == moving_piece.color,
+                None => false,
+            };
+
+        let mut output = if is_castling {
+            let king_file = if raw_destination.get_file() > origin.get_file() {
+                6
+            } else {
+                2
+            };
+            let destination = Square::new(origin.get_rank() * 8 + king_file);
+            let mut castling_move = Move::from_origin_and_destination(&destination, &origin);
+            castling_move.set_castling();
+            castling_move
+        } else {
+            Move::from_origin_and_destination(&raw_destination, &origin)
+        };
+
+        if moving_piece.piece == Pieces::PAWN && board.state.en_passant == Some(raw_destination) {
+            output.set_en_passant();
+        }
+
+        if promotion != 0 {
+            output.set_promotion(match promotion {
+                1 => Pieces::KNIGHT,
+                2 => Pieces::BISHOP,
+                3 => Pieces::ROOK,
+                4 => Pieces::QUEEN,
+                _ => panic!("Unexpected polyglot promotion piece value {}", promotion),
+            });
+        }
+
         output
     }
 }

@@ -13,7 +13,7 @@ use crate::{
 
 use super::polyglot_array::POLYGLOT_RAND_ARRAY;
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct ZobristHash(pub u64);
 
 impl ZobristHash {

@@ -1,7 +1,6 @@
+use rand::RngExt;
 use rayon::prelude::*;
 use std::{collections::HashMap, fmt::Display, time::Instant};
-
-use rand::Rng;
 
 use crate::{
     moves::move_mask_gen::{

@@ -9,12 +9,13 @@ use std::{
 };
 
 use itertools::Itertools;
-use rand::Rng;
+use rand::{rng, rngs::ThreadRng};
 
 use crate::{
     board::Board,
+    bots::openings::OpeningBook,
     moves::{move_mask_gen::MoveGenMasks, moves_utils::Move},
-    types::{bitboard::BitBoard, piece::PIECE_VALUES_SETTING},
+    types::piece::PIECE_VALUES_SETTING,
     utils::zobrist::{ZobristHash, ZobristHasher},
 };
 
@@ -46,6 +47,8 @@ pub struct Bot {
     max_depth: u8,
     pesto: PeSTO,
     time_control: TimeControl,
+    opening_book: OpeningBook,
+    rng: ThreadRng,
     stop_flag: Arc<AtomicBool>,
 }
 
@@ -62,6 +65,8 @@ impl Bot {
             max_depth,
             pesto: PeSTO::default(),
             time_control,
+            opening_book: OpeningBook::load(),
+            rng: rng(),
             stop_flag: Arc::new(AtomicBool::new(false)),
         }
     }
@@ -72,13 +77,6 @@ impl Bot {
 
     pub fn set_time_control(&mut self, time_control: TimeControl) {
         self.time_control = time_control
-    }
-
-    fn make_random_move(moves: Vec<(Move, BitBoard)>) -> (Move, BitBoard) {
-        let mut rng = rand::rng();
-        let i = rng.random_range(0..moves.len());
-
-        moves.into_iter().nth(i).unwrap()
     }
 
     fn evaluate_position(
@@ -273,6 +271,17 @@ impl Bot {
         (alpha, nodes_checked)
     }
 
+    fn get_opening_move(&mut self, board: &Board) -> Option<Move> {
+        if let Some(polyglot_move) = self
+            .opening_book
+            .get_weighted_random_move(&board.zobrist, &mut self.rng)
+        {
+            return Some(Move::from_polyglot_move(&polyglot_move, board));
+        }
+
+        None
+    }
+
     pub fn get_best_move(
         &mut self,
         board: &mut Board,
@@ -284,6 +293,11 @@ impl Bot {
         }
 
         self.stop_flag.store(false, Ordering::Relaxed);
+
+        if let Some(opening_move) = self.get_opening_move(board) {
+            println!("Playing a book move!");
+            return Some(opening_move);
+        }
 
         let move_start = Instant::now();
         let move_max_time =
@@ -390,6 +404,8 @@ impl Default for Bot {
             max_depth: 5,
             pesto: PeSTO::default(),
             time_control: TimeControl::max(),
+            opening_book: OpeningBook::load(),
+            rng: rng(),
             stop_flag: Arc::new(AtomicBool::new(false)),
         }
     }
