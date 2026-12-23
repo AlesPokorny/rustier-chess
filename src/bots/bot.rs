@@ -23,8 +23,24 @@ const MIN_VALUE: i32 = -1_000_000;
 const MAX_VALUE: i32 = 1_000_000;
 const CHECKMATE_SCORE: i32 = 990_000;
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Bound {
+    Exact,
+    Lower,
+    Upper,
+}
+
+#[derive(Clone, Copy)]
+struct TranspositionEntry {
+    depth: u8,
+    score: i32,
+    bound: Bound,
+    best_move: Move,
+}
+
 pub struct Bot {
     evaluation_cache: HashMap<ZobristHash, i32>,
+    transposition_table: HashMap<ZobristHash, TranspositionEntry>,
     piece_values: [i32; 6],
     max_depth: u8,
     pesto: PeSTO,
@@ -39,6 +55,7 @@ impl Bot {
         }
         Self {
             evaluation_cache: HashMap::with_capacity(1000),
+            transposition_table: HashMap::with_capacity(1000),
             piece_values,
             max_depth,
             pesto: PeSTO::default(),
@@ -173,6 +190,19 @@ impl Bot {
             return self.quiescence(alpha, beta, board, move_gen_masks, hasher);
         }
 
+        let mut tt_move: Option<Move> = None;
+        if let Some(entry) = self.transposition_table.get(&board.zobrist) {
+            tt_move = Some(entry.best_move);
+            if entry.depth >= depth {
+                match entry.bound {
+                    Bound::Exact => return (entry.score, 1),
+                    Bound::Lower if entry.score >= beta => return (entry.score, 1),
+                    Bound::Upper if entry.score <= alpha => return (entry.score, 1),
+                    _ => {}
+                }
+            }
+        }
+
         let mut nodes_checked = 0;
         let mut legal_moves = board.get_legal_moves(move_gen_masks, hasher);
         if legal_moves.is_empty() {
@@ -183,7 +213,16 @@ impl Bot {
             };
         }
 
-        legal_moves.sort_by_key(|the_move| -self.mvv_lva_score(board, the_move));
+        legal_moves.sort_by_key(|the_move| {
+            if tt_move == Some(*the_move) {
+                i32::MIN
+            } else {
+                -self.mvv_lva_score(board, the_move)
+            }
+        });
+
+        let original_alpha = alpha;
+        let mut best_move = legal_moves[0];
 
         for new_move in legal_moves.iter() {
             let unmake_move_helper = board.make_move(new_move, hasher);
@@ -195,12 +234,38 @@ impl Bot {
             board.unmake_move(unmake_move_helper);
 
             if score >= beta {
+                best_move = *new_move;
+                self.transposition_table.insert(
+                    board.zobrist,
+                    TranspositionEntry {
+                        depth,
+                        score: beta,
+                        bound: Bound::Lower,
+                        best_move,
+                    },
+                );
                 return (beta, nodes_checked);
             }
             if score > alpha {
                 alpha = score;
+                best_move = *new_move;
             }
         }
+
+        let bound = if alpha > original_alpha {
+            Bound::Exact
+        } else {
+            Bound::Upper
+        };
+        self.transposition_table.insert(
+            board.zobrist,
+            TranspositionEntry {
+                depth,
+                score: alpha,
+                bound,
+                best_move,
+            },
+        );
 
         (alpha, nodes_checked)
     }
@@ -310,6 +375,7 @@ impl Default for Bot {
         }
         Self {
             evaluation_cache: HashMap::with_capacity(1000),
+            transposition_table: HashMap::with_capacity(1000),
             piece_values,
             max_depth: 5,
             pesto: PeSTO::default(),
