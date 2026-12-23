@@ -1,6 +1,9 @@
 use std::{
     collections::HashMap,
-    sync::atomic::Ordering,
+    sync::{
+        atomic::{AtomicBool, Ordering},
+        Arc,
+    },
     thread,
     time::{Duration, Instant},
 };
@@ -14,8 +17,6 @@ use crate::{
     types::{bitboard::BitBoard, piece::PIECE_VALUES_SETTING},
     utils::zobrist::{ZobristHash, ZobristHasher},
 };
-
-use crate::game::UCI_STOP;
 
 use super::{pesto::PeSTO, time_control::TimeControl};
 
@@ -45,6 +46,7 @@ pub struct Bot {
     max_depth: u8,
     pesto: PeSTO,
     time_control: TimeControl,
+    stop_flag: Arc<AtomicBool>,
 }
 
 impl Bot {
@@ -60,6 +62,7 @@ impl Bot {
             max_depth,
             pesto: PeSTO::default(),
             time_control,
+            stop_flag: Arc::new(AtomicBool::new(false)),
         }
     }
 
@@ -124,7 +127,7 @@ impl Bot {
         move_gen_masks: &MoveGenMasks,
         hasher: &ZobristHasher,
     ) -> (i32, u64) {
-        if UCI_STOP.load(Ordering::Relaxed) {
+        if self.stop_flag.load(Ordering::Relaxed) {
             return (0, 0);
         }
         let (mut best_value, legal_moves) = self.evaluate_position(board, move_gen_masks, hasher);
@@ -183,7 +186,7 @@ impl Bot {
             return (0, 1);
         }
         // TODO: Figure out a better way to stop instead of returning 0
-        if UCI_STOP.load(Ordering::Relaxed) {
+        if self.stop_flag.load(Ordering::Relaxed) {
             return (0, 0);
         }
         if depth == 0 {
@@ -280,17 +283,20 @@ impl Bot {
             return None;
         }
 
+        self.stop_flag.store(false, Ordering::Relaxed);
+
         let move_start = Instant::now();
         let move_max_time =
             self.time_control
                 .get_move_time(&board.state.turn, board.state.full_moves) as u128;
         println!("info time for move {}", move_max_time);
+        let stop_flag = Arc::clone(&self.stop_flag);
         let time_thread = thread::spawn(move || loop {
             if move_start.elapsed().as_millis() > move_max_time {
-                UCI_STOP.store(true, Ordering::Relaxed);
+                stop_flag.store(true, Ordering::Relaxed);
                 return;
             }
-            if UCI_STOP.load(Ordering::Relaxed) {
+            if stop_flag.load(Ordering::Relaxed) {
                 return;
             }
             thread::sleep(Duration::from_millis(300));
@@ -303,17 +309,17 @@ impl Bot {
                 self.get_best_move_for_depth(depth, board, move_gen_masks, hasher);
 
             if best_score == CHECKMATE_SCORE {
-                UCI_STOP.store(true, Ordering::Relaxed);
+                self.stop_flag.store(true, Ordering::Relaxed);
                 time_thread.join().unwrap();
                 return Some(best_move);
             }
 
-            if UCI_STOP.load(Ordering::Relaxed) {
+            if self.stop_flag.load(Ordering::Relaxed) {
                 break;
             }
             results.push(best_move);
         }
-        UCI_STOP.store(true, Ordering::Relaxed);
+        self.stop_flag.store(true, Ordering::Relaxed);
         time_thread.join().unwrap();
         results
             .into_iter()
@@ -335,7 +341,7 @@ impl Bot {
         let start = Instant::now();
 
         for new_move in board.get_legal_moves(move_gen_masks, hasher) {
-            if UCI_STOP.load(Ordering::Relaxed) {
+            if self.stop_flag.load(Ordering::Relaxed) {
                 break;
             }
             let unmake_move_helper = board.make_move(&new_move, hasher);
@@ -365,6 +371,10 @@ impl Bot {
         println!("Checked {} nodes", nodes_checked);
         best_move
     }
+
+    pub fn stop_handle(&self) -> Arc<AtomicBool> {
+        Arc::clone(&self.stop_flag)
+    }
 }
 
 impl Default for Bot {
@@ -380,6 +390,7 @@ impl Default for Bot {
             max_depth: 5,
             pesto: PeSTO::default(),
             time_control: TimeControl::max(),
+            stop_flag: Arc::new(AtomicBool::new(false)),
         }
     }
 }

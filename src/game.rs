@@ -3,15 +3,12 @@ use crate::bots::bot::Bot;
 use crate::bots::time_control::TimeControl;
 use crate::moves::moves_utils::Move;
 use crate::{moves::move_mask_gen::MoveGenMasks, utils::zobrist::ZobristHasher};
-use std::sync::atomic::AtomicBool;
 
 use std::io::stdin;
 use std::process;
 use std::sync::atomic::Ordering;
 use std::sync::mpsc::{self, Receiver};
 use std::thread;
-
-pub static UCI_STOP: AtomicBool = AtomicBool::new(false);
 
 pub struct UCIGame {
     move_gen_masks: MoveGenMasks,
@@ -33,13 +30,14 @@ impl UCIGame {
 
     pub fn uci_io_loop(&mut self) {
         let (tx, rx) = mpsc::channel();
+        let stop_flag = self.bot.stop_handle();
 
         let io_thread = thread::spawn(move || loop {
             let mut input = String::new();
             stdin().read_line(&mut input).unwrap();
             input = input.trim().to_owned();
             if input.as_str() == "stop" {
-                UCI_STOP.store(true, Ordering::Relaxed);
+                stop_flag.store(true, Ordering::Relaxed);
             } else if input.as_str() == "quit" {
                 process::exit(0);
             }
@@ -83,7 +81,6 @@ impl UCIGame {
     }
 
     fn uci_go(&mut self, args: Vec<&str>) {
-        UCI_STOP.store(false, Ordering::Relaxed);
         let mut wtime = u32::MAX;
         let mut btime = u32::MAX;
         let mut winc = 0;
