@@ -184,65 +184,50 @@ pub fn get_pin_masks(board: &Board) -> [BitBoard; 64] {
     pin_masks
 }
 
-// TODO: Clean this shit up
-pub fn get_pawn_moves(square: Square, board: &Board) -> Vec<Move> {
-    let mut moves: Vec<Move> = Vec::new();
-    let direction = if board.state.turn == Color::WHITE {
-        1_i8
+fn push_pawn_move(moves: &mut Vec<Move>, origin: &Square, destination: &Square) {
+    if [0, 7].contains(&destination.get_rank()) {
+        for piece in PROMOTION_PIECES {
+            let mut promotion_move = Move::from_origin_and_destination(destination, origin);
+            promotion_move.set_promotion(piece);
+            moves.push(promotion_move);
+        }
     } else {
-        -1
-    };
+        moves.push(Move::from_origin_and_destination(destination, origin));
+    }
+}
 
-    let new_square = square + direction * 8;
+pub fn get_pawn_moves(square: Square, board: &Board) -> Vec<Move> {
+    let mut moves: Vec<Move> = Vec::with_capacity(12);
+    let direction = if board.state.turn == Color::WHITE { 1_i8 } else { -1 };
+    let occupancy = board.colors[0] | board.colors[1];
 
-    if !(board.colors[0] | board.colors[1]).read_square(&new_square) {
-        let new_move = Move::from_origin_and_destination(&new_square, &square);
-        if !(1..=6).contains(&new_square.get_rank()) {
-            for piece in PROMOTION_PIECES {
-                let mut promotion_move = new_move;
-                promotion_move.set_promotion(piece);
-                moves.push(promotion_move);
-            }
-        } else {
-            moves.push(new_move);
+    let push_square = square + direction * 8;
+    if !occupancy.read_square(&push_square) {
+        push_pawn_move(&mut moves, &square, &push_square);
 
-            let base_rank = if board.state.turn == Color::WHITE {
-                1
-            } else {
-                6
-            };
-
-            if square.get_rank() == base_rank {
-                let new_square = square + direction * 16;
-                if !(board.colors[0] | board.colors[1]).read_square(&new_square) {
-                    let mut new_move = Move::from_origin_and_destination(&new_square, &square);
-                    new_move.set_en_passant();
-                    moves.push(new_move);
-                }
+        let base_rank = if board.state.turn == Color::WHITE { 1 } else { 6 };
+        if square.get_rank() == base_rank {
+            let double_push_square = square + direction * 16;
+            if !occupancy.read_square(&double_push_square) {
+                let mut new_move =
+                    Move::from_origin_and_destination(&double_push_square, &square);
+                new_move.set_en_passant();
+                moves.push(new_move);
             }
         }
     }
 
-    let new_rank = new_square.get_rank() as i8;
-    for offset in [1, -1] {
-        let new_file = square.get_file() as i8 + offset;
+    let capture_rank = push_square.get_rank() as i8;
+    for file_offset in [1, -1] {
+        let new_file = square.get_file() as i8 + file_offset;
         if !(0..=7).contains(&new_file) {
             continue;
         }
-        let attacking_square = Square::new((new_rank * 8 + new_file) as u8);
+        let attacking_square = Square::new((capture_rank * 8 + new_file) as u8);
         if board.colors[board.state.opponent].read_square(&attacking_square)
-            | board.check_en_passant(&attacking_square)
+            || board.check_en_passant(&attacking_square)
         {
-            let new_move = Move::from_origin_and_destination(&attacking_square, &square);
-            if !(1..=6).contains(&new_rank) {
-                for piece in PROMOTION_PIECES {
-                    let mut promotion_move = new_move;
-                    promotion_move.set_promotion(piece);
-                    moves.push(promotion_move);
-                }
-            } else {
-                moves.push(new_move)
-            }
+            push_pawn_move(&mut moves, &square, &attacking_square);
         }
     }
 

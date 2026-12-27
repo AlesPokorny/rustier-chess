@@ -19,5 +19,5 @@
  - [X] Checkmate
  - [X] Basic Time control
  - [ ] Material draw
- - [ ] Clean up pawns
+ - [X] Clean up pawns
  - [ ] Clean up checks
