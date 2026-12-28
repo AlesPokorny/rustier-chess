@@ -325,8 +325,9 @@ impl Bot {
         let mut results: Vec<Move> = Vec::with_capacity(self.max_depth as usize);
 
         for depth in 1..=self.max_depth {
+            let previous_best = results.last().copied();
             let (best_score, best_move) =
-                self.get_best_move_for_depth(depth, board, move_gen_masks, hasher);
+                self.get_best_move_for_depth(depth, board, move_gen_masks, hasher, previous_best);
 
             if best_score == CHECKMATE_SCORE {
                 self.stop_flag.store(true, Ordering::Relaxed);
@@ -352,6 +353,7 @@ impl Bot {
         board: &mut Board,
         move_gen_masks: &MoveGenMasks,
         hasher: &ZobristHasher,
+        previous_best: Option<Move>,
     ) -> (i32, Move) {
         let mut nodes_checked = 0;
         let mut best_move = (MIN_VALUE, Move::new());
@@ -360,7 +362,8 @@ impl Bot {
 
         let start = Instant::now();
 
-        for new_move in board.get_legal_moves(move_gen_masks, hasher) {
+        for new_move in board.get_legal_moves(move_gen_masks, hasher).into_iter().sorted_by_key(|the_move| 
+            if previous_best == Some(*the_move) { i32::MIN } else {-self.mvv_lva_score(board, the_move)} ) {
             if self.stop_flag.load(Ordering::Relaxed) {
                 break;
             }
