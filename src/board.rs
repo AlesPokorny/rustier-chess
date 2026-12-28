@@ -7,7 +7,7 @@ use crate::moves::move_mask_gen::MoveGenMasks;
 use crate::moves::moves_calculation::{
     get_all_moves, get_check_info, get_king_danger_squares, get_pin_masks, is_square_in_check,
 };
-use crate::moves::moves_utils::{Move, UnmakeMoveHelper};
+use crate::moves::moves_utils::{Move, UnmakeMoveHelper, UnmakeNullMoveHelper};
 use crate::types::state::{
     BLACK_LONG_ROOK_STARTING_MASK, BLACK_SHORT_ROOK_STARTING_MASK, WHITE_LONG_ROOK_STARTING_MASK,
     WHITE_SHORT_ROOK_STARTING_MASK,
@@ -129,6 +129,32 @@ impl Board {
         });
 
         legal_moves
+    }
+
+    pub fn make_null_move(&mut self, hasher: &ZobristHasher) -> UnmakeNullMoveHelper {
+        let helper = UnmakeNullMoveHelper {
+            prev_en_passant: self.state.en_passant,
+            prev_hash: self.zobrist,
+            prev_halfmove: self.state.half_moves,
+        };
+
+        self.zobrist ^= hasher.hash_en_passant(self, self.state.turn);
+        self.zobrist ^= hasher.turn_hash();
+
+        self.state.en_passant = None;
+        self.state.half_moves = 0; // no repetition detection across a null move
+        self.state.change_turn();
+        self.position_history.push(self.zobrist);
+
+        helper
+    }
+
+    pub fn unmake_null_move(&mut self, helper: UnmakeNullMoveHelper) {
+        self.state.change_turn();
+        self.state.en_passant = helper.prev_en_passant;
+        self.state.half_moves = helper.prev_halfmove;
+        self.zobrist = helper.prev_hash;
+        self.position_history.pop();
     }
 
     pub fn make_move(&mut self, the_move: &Move, hasher: &ZobristHasher) -> UnmakeMoveHelper {

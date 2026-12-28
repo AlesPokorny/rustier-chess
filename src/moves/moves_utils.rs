@@ -32,6 +32,12 @@ pub struct UnmakeMoveHelper {
     pub special_move: u8,
 }
 
+pub struct UnmakeNullMoveHelper {
+    pub prev_en_passant: Option<Square>,
+    pub prev_hash: ZobristHash,
+    pub prev_halfmove: u8,
+}
+
 impl Move {
     pub fn new() -> Self {
         Self(0)

@@ -15,7 +15,7 @@ use crate::{
     board::Board,
     bots::openings::OpeningBook,
     moves::{move_mask_gen::MoveGenMasks, moves_utils::Move},
-    types::piece::PIECE_VALUES_SETTING,
+    types::piece::{Pieces, PIECE_VALUES_SETTING},
     utils::zobrist::{ZobristBuildHasher, ZobristHash, ZobristHasher},
 };
 
@@ -177,6 +177,7 @@ impl Bot {
         (best_value, nodes_checked)
     }
 
+    #[allow(clippy::too_many_arguments)]
     fn alpha_beta(
         &mut self,
         board: &mut Board,
@@ -185,6 +186,7 @@ impl Bot {
         mut alpha: i32,
         beta: i32,
         depth: u8,
+        allow_null: bool,
     ) -> (i32, u64) {
         if board.check_repeat_draw() {
             return (0, 1);
@@ -236,10 +238,43 @@ impl Bot {
         let original_alpha = alpha;
         let mut best_move = legal_moves[0];
 
+        let own_pieces = &board.pieces[board.state.turn];
+        let has_pieces = !(own_pieces[Pieces::QUEEN]
+            | own_pieces[Pieces::ROOK]
+            | own_pieces[Pieces::BISHOP]
+            | own_pieces[Pieces::KNIGHT])
+            .is_empty();
+
+        if allow_null && has_pieces && depth >= 3 && !board.is_check(move_gen_masks) {
+            let undo = board.make_null_move(hasher);
+            let (score, nodes) = self.alpha_beta(
+                board,
+                move_gen_masks,
+                hasher,
+                -beta,
+                -beta + 1,
+                depth - 3,
+                false,
+            );
+            board.unmake_null_move(undo);
+            nodes_checked += nodes;
+
+            if -score >= beta {
+                return (beta, nodes_checked);
+            }
+        }
+
         for new_move in legal_moves.iter() {
             let unmake_move_helper = board.make_move(new_move, hasher);
-            let (opponent_score, nodes) =
-                self.alpha_beta(board, move_gen_masks, hasher, -beta, -alpha, depth - 1);
+            let (opponent_score, nodes) = self.alpha_beta(
+                board,
+                move_gen_masks,
+                hasher,
+                -beta,
+                -alpha,
+                depth - 1,
+                true,
+            );
             let score = -opponent_score;
             nodes_checked += nodes;
 
@@ -389,8 +424,15 @@ impl Bot {
                 break;
             }
             let unmake_move_helper = board.make_move(&new_move, hasher);
-            let (opponent_score, nodes) =
-                self.alpha_beta(board, move_gen_masks, hasher, -beta, -alpha, depth - 1);
+            let (opponent_score, nodes) = self.alpha_beta(
+                board,
+                move_gen_masks,
+                hasher,
+                -beta,
+                -alpha,
+                depth - 1,
+                true,
+            );
             board.unmake_move(unmake_move_helper);
             self.nodes_searched += nodes;
             let score = -opponent_score;
