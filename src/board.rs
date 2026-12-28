@@ -89,25 +89,18 @@ impl Board {
         let king_danger_squares = get_king_danger_squares(self, move_gen_masks);
         let king_square = self.pieces[self.state.turn][Pieces::KING].get_one();
 
-        let mut legal_moves: Vec<Move> = Vec::with_capacity(48);
+        let mut legal_moves: Vec<Move> = get_all_moves(self, move_gen_masks);
 
-        for the_move in get_all_moves(self, move_gen_masks) {
+        legal_moves.retain(|the_move| { 
             let origin = the_move.get_origin();
             let destination = the_move.get_destination();
 
             if origin == king_square {
-                if the_move.special_move() == 3 {
-                    legal_moves.push(the_move); // castling: already fully validated by get_castling_moves
-                    continue;
-                }
-                if !king_danger_squares.read_square(&destination) {
-                    legal_moves.push(the_move);
-                }
-                continue;
+                return the_move.special_move() == 3 || !king_danger_squares.read_square(&destination);
             }
 
             if checkers >= 2 {
-                continue; // only king moves can resolve a double check
+                return false; // only king moves can resolve a double check
             }
 
             let is_en_passant_capture = self.state.en_passant == Some(destination)
@@ -124,20 +117,15 @@ impl Board {
                 self.state.change_turn();
                 self.unmake_move(unmake_move_helper);
 
-                if !still_in_check {
-                    legal_moves.push(the_move);
-                }
-                continue;
+                return !still_in_check;
             }
 
             if !check_mask.read_square(&destination) {
-                continue;
+                return false;
             }
 
-            if pin_masks[origin.as_usize()].read_square(&destination) {
-                legal_moves.push(the_move);
-            }
-        }
+            return pin_masks[origin.as_usize()].read_square(&destination);
+        });
 
         legal_moves
     }

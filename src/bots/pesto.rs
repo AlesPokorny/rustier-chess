@@ -2,7 +2,7 @@
 
 use crate::{
     board::Board,
-    types::{piece::Pieces, square::Square},
+    types::piece::Pieces,
 };
 
 static PESTO_GAME_PHASE_INC: [i32; 6] = [4, 2, 1, 1, 0, 0];
@@ -197,11 +197,14 @@ impl PeSTO {
         let mut eg: [i32; 2] = [0; 2];
         let mut game_phase: i32 = 0;
 
-        for bit in 0..64 {
-            if let Some(piece) = board.get_piece_on_square(&Square::new(bit)) {
-                mg[piece.color] += self.mg_table[piece.color][piece.piece][bit as usize];
-                eg[piece.color] += self.eg_table[piece.color][piece.piece][bit as usize];
-                game_phase += self.game_phase_inc[piece.piece];
+        for (color, pieces) in board.pieces.iter().enumerate() {
+            for (piece, piece_board) in pieces.iter().enumerate() {
+                for square in piece_board.get_ones() {
+                    let square = square.as_usize();
+                    mg[color] += self.mg_table[color][piece][square];
+                    eg[color] += self.eg_table[color][piece][square];
+                    game_phase += self.game_phase_inc[piece];
+                }
             }
         }
 
