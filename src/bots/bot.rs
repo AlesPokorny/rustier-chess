@@ -100,32 +100,6 @@ impl Bot {
         self.time_control = time_control
     }
 
-    fn evaluate_position(
-        &mut self,
-        board: &mut Board,
-        move_gen_masks: &MoveGenMasks,
-        hasher: &ZobristHasher,
-    ) -> (i32, Vec<Move>) {
-        let legal_moves = board.get_legal_moves(move_gen_masks, hasher);
-        if let Some(eval_value) = self.evaluation_cache.get(&board.zobrist) {
-            return (*eval_value, legal_moves);
-        }
-        let mut eval_value = 0;
-
-        if legal_moves.is_empty() {
-            if board.is_check(move_gen_masks) {
-                return (-CHECKMATE_SCORE, legal_moves);
-            } else {
-                return (0, legal_moves);
-            }
-        }
-        eval_value += self.pesto.calculate_score(board);
-        eval_value += legal_moves.len() as i32;
-        self.evaluation_cache.insert(board.zobrist, eval_value);
-
-        (eval_value, legal_moves)
-    }
-
     fn mvv_lva_score(&self, board: &Board, the_move: &Move) -> i32 {
         match board.get_piece_on_square(&the_move.get_destination()) {
             Some(victim) => {
@@ -149,10 +123,21 @@ impl Bot {
         if self.stop_flag.load(Ordering::Relaxed) {
             return (0, 0);
         }
-        let (mut best_value, legal_moves) = self.evaluate_position(board, move_gen_masks, hasher);
 
+        let mut best_value = self.pesto.calculate_score(board);
         if best_value >= beta {
             return (best_value, 1);
+        }
+
+        let legal_moves = board.get_legal_moves(move_gen_masks, hasher);
+
+        if legal_moves.is_empty() {
+            let score = if board.is_check(move_gen_masks) {
+                -CHECKMATE_SCORE
+            } else {
+                0
+            };
+            return (score, 1);
         }
 
         let mut nodes_checked = 1;
