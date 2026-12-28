@@ -50,6 +50,8 @@ pub struct Bot {
     opening_book: OpeningBook,
     rng: ThreadRng,
     stop_flag: Arc<AtomicBool>,
+    killers: [[Move; 2]; 256], // u8::MAX = stupidly a lot but it doesn't take much space
+    nodes_searched: u64,
 }
 
 impl Bot {
@@ -74,7 +76,20 @@ impl Bot {
             opening_book: OpeningBook::load(),
             rng: rng(),
             stop_flag: Arc::new(AtomicBool::new(false)),
+            killers: [[Move::new(); 2]; 256],
+            nodes_searched: 0,
         }
+    }
+
+    pub fn nodes_searched(&self) -> u64 {
+        self.nodes_searched
+    }
+
+    /// Forgets everything learned from earlier searches
+    pub fn reset(&mut self) {
+        self.evaluation_cache.clear();
+        self.transposition_table.clear();
+        self.nodes_searched = 0;
     }
 
     pub fn set_depth(&mut self, max_depth: u8) {
@@ -220,11 +235,16 @@ impl Bot {
             };
         }
 
+        let [killer_1, killer_2] = self.killers[depth as usize];
+
         legal_moves.sort_by_key(|the_move| {
             if tt_move == Some(*the_move) {
-                i32::MIN
-            } else {
-                -self.mvv_lva_score(board, the_move)
+                return i32::MIN;
+            }
+            match self.mvv_lva_score(board, the_move) {
+                0 if *the_move == killer_1 => -2,
+                0 if *the_move == killer_2 => -1,
+                score => -score,
             }
         });
 
@@ -241,6 +261,12 @@ impl Bot {
             board.unmake_move(unmake_move_helper);
 
             if score >= beta {
+                let is_quiet = !board.all_pieces.read_square(&new_move.get_destination());
+                let slot = &mut self.killers[depth as usize];
+                if is_quiet && slot[0] != *new_move {
+                    slot[1] = slot[0];
+                    slot[0] = *new_move;
+                }
                 best_move = *new_move;
                 self.transposition_table.insert(
                     board.zobrist,
@@ -359,11 +385,21 @@ impl Bot {
         let mut best_move = (MIN_VALUE, Move::new());
         let mut alpha = MIN_VALUE;
         let beta = MAX_VALUE;
+        self.killers = [[Move::new(); 2]; 256];
 
         let start = Instant::now();
 
-        for new_move in board.get_legal_moves(move_gen_masks, hasher).into_iter().sorted_by_key(|the_move| 
-            if previous_best == Some(*the_move) { i32::MIN } else {-self.mvv_lva_score(board, the_move)} ) {
+        for new_move in board
+            .get_legal_moves(move_gen_masks, hasher)
+            .into_iter()
+            .sorted_by_key(|the_move| {
+                if previous_best == Some(*the_move) {
+                    i32::MIN
+                } else {
+                    -self.mvv_lva_score(board, the_move)
+                }
+            })
+        {
             if self.stop_flag.load(Ordering::Relaxed) {
                 break;
             }
@@ -371,6 +407,7 @@ impl Bot {
             let (opponent_score, nodes) =
                 self.alpha_beta(board, move_gen_masks, hasher, -beta, -alpha, depth - 1);
             board.unmake_move(unmake_move_helper);
+            self.nodes_searched += nodes;
             let score = -opponent_score;
 
             if score == CHECKMATE_SCORE {
@@ -402,27 +439,7 @@ impl Bot {
 
 impl Default for Bot {
     fn default() -> Self {
-        let mut piece_values = [0; 6];
-        for (piece, value) in PIECE_VALUES_SETTING {
-            piece_values[piece] = value;
-        }
-        Self {
-            evaluation_cache: HashMap::with_capacity_and_hasher(
-                1000,
-                ZobristBuildHasher::default(),
-            ),
-            transposition_table: HashMap::with_capacity_and_hasher(
-                1000,
-                ZobristBuildHasher::default(),
-            ),
-            piece_values,
-            max_depth: 32,
-            pesto: PeSTO::default(),
-            time_control: TimeControl::new(0, 0, 0, 0, Some(3000)),
-            opening_book: OpeningBook::load(),
-            rng: rng(),
-            stop_flag: Arc::new(AtomicBool::new(false)),
-        }
+        Self::with_depth(32, TimeControl::new(0, 0, 0, 0, Some(3000)))
     }
 }
 

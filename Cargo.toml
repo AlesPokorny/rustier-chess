@@ -29,5 +29,5 @@ name = "move_generation"
 harness = false
 
 [[bench]]
-name = "bot"
+name = "search"
 harness = false
