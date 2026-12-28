@@ -196,21 +196,27 @@ fn push_pawn_move(moves: &mut Vec<Move>, origin: &Square, destination: &Square) 
     }
 }
 
-pub fn get_pawn_moves(square: Square, board: &Board) -> Vec<Move> {
-    let mut moves: Vec<Move> = Vec::with_capacity(12);
-    let direction = if board.state.turn == Color::WHITE { 1_i8 } else { -1 };
+pub fn get_pawn_moves(square: Square, board: &Board, moves: &mut Vec<Move>) {
+    let direction = if board.state.turn == Color::WHITE {
+        1_i8
+    } else {
+        -1
+    };
     let occupancy = board.colors[0] | board.colors[1];
 
     let push_square = square + direction * 8;
     if !occupancy.read_square(&push_square) {
-        push_pawn_move(&mut moves, &square, &push_square);
+        push_pawn_move(moves, &square, &push_square);
 
-        let base_rank = if board.state.turn == Color::WHITE { 1 } else { 6 };
+        let base_rank = if board.state.turn == Color::WHITE {
+            1
+        } else {
+            6
+        };
         if square.get_rank() == base_rank {
             let double_push_square = square + direction * 16;
             if !occupancy.read_square(&double_push_square) {
-                let mut new_move =
-                    Move::from_origin_and_destination(&double_push_square, &square);
+                let mut new_move = Move::from_origin_and_destination(&double_push_square, &square);
                 new_move.set_en_passant();
                 moves.push(new_move);
             }
@@ -227,35 +233,36 @@ pub fn get_pawn_moves(square: Square, board: &Board) -> Vec<Move> {
         if board.colors[board.state.opponent].read_square(&attacking_square)
             || board.check_en_passant(&attacking_square)
         {
-            push_pawn_move(&mut moves, &square, &attacking_square);
+            push_pawn_move(moves, &square, &attacking_square);
         }
     }
-
-    moves
 }
 
 pub fn get_knight_moves(
     square: &Square,
     move_gen_masks: &MoveGenMasks,
     board: &Board,
-) -> Vec<Move> {
-    (move_gen_masks.knight_moves[square.as_usize()] & !board.colors[board.state.turn])
-        .get_ones()
-        .into_iter()
-        .map(|new_square| Move::from_origin_and_destination(&new_square, square))
-        .collect()
+    moves: &mut Vec<Move>,
+) {
+    moves.extend(
+        (move_gen_masks.knight_moves[square.as_usize()] & !board.colors[board.state.turn])
+            .get_ones()
+            .map(|new_square| Move::from_origin_and_destination(&new_square, square)),
+    )
 }
 
-fn get_king_moves(square: &Square, move_gen_masks: &MoveGenMasks, board: &Board) -> Vec<Move> {
-    let mut moves: Vec<Move> = (move_gen_masks.king_moves[square.as_usize()]
-        & !board.colors[board.state.turn])
-        .get_ones()
-        .into_iter()
-        .map(|new_square| Move::from_origin_and_destination(&new_square, square))
-        .collect();
-    moves.append(&mut get_castling_moves(square, board, move_gen_masks));
-
-    moves
+fn get_king_moves(
+    square: &Square,
+    move_gen_masks: &MoveGenMasks,
+    board: &Board,
+    moves: &mut Vec<Move>,
+) {
+    moves.extend(
+        (move_gen_masks.king_moves[square.as_usize()] & !board.colors[board.state.turn])
+            .get_ones()
+            .map(|new_square| Move::from_origin_and_destination(&new_square, square)),
+    );
+    get_castling_moves(square, board, move_gen_masks, moves);
 }
 
 fn get_rook_move_mask(square: &Square, board: &Board, move_gen_masks: &MoveGenMasks) -> BitBoard {
@@ -269,7 +276,8 @@ fn get_slidy_boii_moves(
     board: &Board,
     move_gen_masks: &MoveGenMasks,
     piece: usize,
-) -> Vec<Move> {
+    moves: &mut Vec<Move>,
+) {
     let possible_moves = if piece == Pieces::ROOK {
         get_rook_move_mask(square, board, move_gen_masks)
     } else if piece == Pieces::BISHOP {
@@ -280,12 +288,10 @@ fn get_slidy_boii_moves(
     };
 
     let all_desitnations = possible_moves.get_ones();
-    let mut all_moves: Vec<Move> = Vec::with_capacity(all_desitnations.len());
 
     for new_square in all_desitnations {
-        all_moves.push(Move::from_origin_and_destination(&new_square, square))
+        moves.push(Move::from_origin_and_destination(&new_square, square))
     }
-    all_moves
 }
 
 fn get_bishop_move_mask(square: &Square, board: &Board, move_gen_masks: &MoveGenMasks) -> BitBoard {
@@ -294,9 +300,13 @@ fn get_bishop_move_mask(square: &Square, board: &Board, move_gen_masks: &MoveGen
     move_gen_masks.bishop_moves[square.as_usize()][index] & !board.colors[board.state.turn]
 }
 
-fn get_castling_moves(square: &Square, board: &Board, move_gen_masks: &MoveGenMasks) -> Vec<Move> {
+fn get_castling_moves(
+    square: &Square,
+    board: &Board,
+    move_gen_masks: &MoveGenMasks,
+    moves: &mut Vec<Move>,
+) {
     let (can_short, can_long) = board.state.castling.can_castle(board.state.turn);
-    let mut castling_moves: Vec<Move> = Vec::with_capacity(1);
     if can_short {
         let mask = if board.state.turn == Color::WHITE {
             CASTLING_WHITE_SHORT
@@ -306,8 +316,7 @@ fn get_castling_moves(square: &Square, board: &Board, move_gen_masks: &MoveGenMa
         if (mask & board.all_pieces).is_empty()
             & mask
                 .get_ones()
-                .iter()
-                .all(|square_to_check| !is_square_in_check(square_to_check, board, move_gen_masks))
+                .all(|square_to_check| !is_square_in_check(&square_to_check, board, move_gen_masks))
             & !is_square_in_check(square, board, move_gen_masks)
         {
             let (origin, destination) = if board.state.turn == Color::WHITE {
@@ -317,7 +326,7 @@ fn get_castling_moves(square: &Square, board: &Board, move_gen_masks: &MoveGenMa
             };
             let mut castling_move = Move::from_origin_and_destination(&destination, &origin);
             castling_move.set_castling();
-            castling_moves.push(castling_move);
+            moves.push(castling_move);
         }
     }
 
@@ -331,8 +340,7 @@ fn get_castling_moves(square: &Square, board: &Board, move_gen_masks: &MoveGenMa
         if (blocking_mask & board.all_pieces).is_empty()
             & checking_mask
                 .get_ones()
-                .iter()
-                .all(|square_to_check| !is_square_in_check(square_to_check, board, move_gen_masks))
+                .all(|square_to_check| !is_square_in_check(&square_to_check, board, move_gen_masks))
         {
             let (origin, destination) = if board.state.turn == Color::WHITE {
                 (Square::new(4), Square::new(2))
@@ -341,11 +349,9 @@ fn get_castling_moves(square: &Square, board: &Board, move_gen_masks: &MoveGenMa
             };
             let mut castling_move = Move::from_origin_and_destination(&destination, &origin);
             castling_move.set_castling();
-            castling_moves.push(castling_move);
+            moves.push(castling_move);
         }
     }
-
-    castling_moves
 }
 
 pub fn is_square_in_check(square: &Square, board: &Board, move_gen_masks: &MoveGenMasks) -> bool {
@@ -400,23 +406,35 @@ pub fn get_all_moves(board: &Board, move_gen_masks: &MoveGenMasks) -> Vec<Move> 
     let mut all_moves: Vec<Move> = Vec::with_capacity(139); // maximum number of moves in a position
     for (piece, piece_board) in board.pieces[board.state.turn].iter().enumerate() {
         let all_squares = piece_board.get_ones();
-        let mut piece_moves: Vec<Move> = all_squares
-            .into_iter()
-            .flat_map(|square| match piece {
-                Pieces::PAWN => get_pawn_moves(square, board),
-                Pieces::BISHOP => {
-                    get_slidy_boii_moves(&square, board, move_gen_masks, Pieces::BISHOP)
-                }
-                Pieces::KNIGHT => get_knight_moves(&square, move_gen_masks, board),
-                Pieces::ROOK => get_slidy_boii_moves(&square, board, move_gen_masks, Pieces::ROOK),
-                Pieces::KING => get_king_moves(&square, move_gen_masks, board),
-                Pieces::QUEEN => {
-                    get_slidy_boii_moves(&square, board, move_gen_masks, Pieces::QUEEN)
-                }
+        for square in all_squares {
+            match piece {
+                Pieces::PAWN => get_pawn_moves(square, board, &mut all_moves),
+                Pieces::BISHOP => get_slidy_boii_moves(
+                    &square,
+                    board,
+                    move_gen_masks,
+                    Pieces::BISHOP,
+                    &mut all_moves,
+                ),
+                Pieces::KNIGHT => get_knight_moves(&square, move_gen_masks, board, &mut all_moves),
+                Pieces::ROOK => get_slidy_boii_moves(
+                    &square,
+                    board,
+                    move_gen_masks,
+                    Pieces::ROOK,
+                    &mut all_moves,
+                ),
+                Pieces::KING => get_king_moves(&square, move_gen_masks, board, &mut all_moves),
+                Pieces::QUEEN => get_slidy_boii_moves(
+                    &square,
+                    board,
+                    move_gen_masks,
+                    Pieces::QUEEN,
+                    &mut all_moves,
+                ),
                 _ => panic!("That is a weird piece"),
-            })
-            .collect();
-        all_moves.append(&mut piece_moves);
+            };
+        }
     }
 
     all_moves
@@ -439,7 +457,8 @@ mod test_move_calculation {
         let square = Square::new(8);
         let board = Board::new(&HASHER);
 
-        let moves = get_pawn_moves(square, &board);
+        let mut moves = Vec::new();
+        get_pawn_moves(square, &board, &mut moves);
 
         assert_eq!(
             moves[0],
@@ -456,7 +475,8 @@ mod test_move_calculation {
         let mut board = Board::new(&HASHER);
         board.state.change_turn();
 
-        let moves = get_pawn_moves(square, &board);
+        let mut moves: Vec<Move> = Vec::new();
+        get_pawn_moves(square, &board, &mut moves);
 
         assert_eq!(
             moves[0],
@@ -502,7 +522,8 @@ mod test_move_calculation {
         let move_gen_masks = MoveGenMasks::load();
         let king_square = board.pieces[Color::BLACK][Pieces::KING].get_one();
 
-        let moves = get_castling_moves(&king_square, &board, &move_gen_masks);
+        let mut moves = Vec::new();
+        get_castling_moves(&king_square, &board, &move_gen_masks, &mut moves);
         assert_eq!(moves.len(), 2);
         let short = moves.first().unwrap();
         assert_eq!(short.get_destination().to_string(), "g8");
@@ -525,7 +546,8 @@ mod test_move_calculation {
         let move_gen_masks = MoveGenMasks::load();
         let king_square = board.pieces[Color::WHITE][Pieces::KING].get_one();
 
-        let moves = get_castling_moves(&king_square, &board, &move_gen_masks);
+        let mut moves: Vec<Move> = Vec::new();
+        get_castling_moves(&king_square, &board, &move_gen_masks, &mut moves);
         assert_eq!(moves.len(), 2);
         let short = moves.first().unwrap();
         assert_eq!(short.get_destination().to_string(), "g1");

@@ -28,21 +28,16 @@ impl BitBoard {
         self.0 |= 1 << square.as_u8();
     }
 
-    pub fn get_ones(&self) -> Vec<Square> {
-        let mut result: Vec<Square> = Vec::new();
-        let mut le_clone = *self;
-
-        let mut n_zeros = le_clone.0.trailing_zeros() as u8;
-
-        loop {
-            if n_zeros == 64 {
-                return result;
+    pub fn get_ones(&self) -> impl Iterator<Item = Square> {
+        let mut bits = self.0;
+        std::iter::from_fn(move || {
+            if bits == 0 {
+                return None;
             }
-            let square = Square::new(n_zeros);
-            le_clone.set_zero(&square);
-            result.push(square);
-            n_zeros = le_clone.0.trailing_zeros() as u8;
-        }
+            let square = Square::new(bits.trailing_zeros() as u8);
+            bits &= bits - 1; // clear the lowest set bit
+            Some(square)
+        })
     }
 
     pub fn get_zeros(&self) -> Vec<Square> {
@@ -243,7 +238,7 @@ mod test_bitboard {
     fn test_get_ones() {
         let bitboard = BitBoard::new(5);
 
-        let ones = bitboard.get_ones();
+        let ones = bitboard.get_ones().collect::<Vec<Square>>();
 
         assert_eq!(ones, vec![Square::new(0), Square::new(2)]);
     }

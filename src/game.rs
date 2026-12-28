@@ -52,7 +52,7 @@ impl UCIGame {
 
     fn receive_command(&mut self, rx: Receiver<String>) {
         loop {
-            if let Ok(input) = rx.try_recv() {
+            if let Ok(input) = rx.recv() {
                 if !input.is_empty() {
                     self.handle_command(input);
                 }

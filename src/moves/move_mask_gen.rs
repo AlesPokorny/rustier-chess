@@ -286,7 +286,7 @@ pub fn generate_relevant_blockers(square: &Square, piece: usize) -> BitBoard {
 }
 
 fn create_blocker_boards(bitboard: &BitBoard) -> Vec<BitBoard> {
-    let set_bits_indices = bitboard.get_ones();
+    let set_bits_indices: Vec<Square> = bitboard.get_ones().collect();
     let n_patterns = 1 << set_bits_indices.len(); // 2^n
     let mut blocker_boards: Vec<BitBoard> = Vec::with_capacity(n_patterns);
 
