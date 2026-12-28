@@ -91,12 +91,13 @@ impl Board {
 
         let mut legal_moves: Vec<Move> = get_all_moves(self, move_gen_masks);
 
-        legal_moves.retain(|the_move| { 
+        legal_moves.retain(|the_move| {
             let origin = the_move.get_origin();
             let destination = the_move.get_destination();
 
             if origin == king_square {
-                return the_move.special_move() == 3 || !king_danger_squares.read_square(&destination);
+                return the_move.special_move() == 3
+                    || !king_danger_squares.read_square(&destination);
             }
 
             if checkers >= 2 {
@@ -107,7 +108,7 @@ impl Board {
                 && self.pieces[self.state.turn][Pieces::PAWN].read_square(&origin);
 
             if is_en_passant_capture {
-                let unmake_move_helper = self.make_move(&the_move, hasher);
+                let unmake_move_helper = self.make_move(the_move, hasher);
                 self.state.change_turn();
                 let still_in_check = is_square_in_check(
                     &self.pieces[self.state.turn][Pieces::KING].get_one(),
@@ -124,7 +125,7 @@ impl Board {
                 return false;
             }
 
-            return pin_masks[origin.as_usize()].read_square(&destination);
+            pin_masks[origin.as_usize()].read_square(&destination)
         });
 
         legal_moves

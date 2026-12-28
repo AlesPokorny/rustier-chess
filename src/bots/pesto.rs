@@ -1,9 +1,6 @@
 // https://www.chessprogramming.org/PeSTO%27s_Evaluation_Function
 
-use crate::{
-    board::Board,
-    types::piece::Pieces,
-};
+use crate::{board::Board, types::piece::Pieces};
 
 static PESTO_GAME_PHASE_INC: [i32; 6] = [4, 2, 1, 1, 0, 0];
 
