@@ -1,4 +1,4 @@
-use bincode::{deserialize_from, serialize_into};
+use bincode::{deserialize, deserialize_from, serialize_into};
 use std::collections::HashMap;
 use std::fs::File;
 
@@ -22,27 +22,11 @@ pub struct MoveGenMasks {
 
 impl MoveGenMasks {
     pub fn load() -> Self {
-        Self::load_from_path(MOVES_FOLDER_PATH)
-    }
-
-    pub fn load_from_path(path: &str) -> Self {
-        let mut reader = File::open(format!("{}{}", path, KING_MOVES_FILE)).unwrap();
-        let king_moves = deserialize_from::<&mut File, Vec<BitBoard>>(&mut reader).unwrap();
-
-        let mut reader = File::open(format!("{}{}", path, KNIGHT_MOVES_FILE)).unwrap();
-        let knight_moves = deserialize_from::<&mut File, Vec<BitBoard>>(&mut reader).unwrap();
-
-        let mut reader = File::open(format!("{}{}", path, ROOK_MOVES_FILE)).unwrap();
-        let rook_moves = deserialize_from::<&mut File, Vec<Vec<BitBoard>>>(&mut reader).unwrap();
-
-        let mut reader = File::open(format!("{}{}", path, BISHOP_MOVES_FILE)).unwrap();
-        let bishop_moves = deserialize_from::<&mut File, Vec<Vec<BitBoard>>>(&mut reader).unwrap();
-
         Self {
-            king_moves,
-            knight_moves,
-            rook_moves,
-            bishop_moves,
+            king_moves: deserialize(include_bytes!("../../data/moves/king.bin")).unwrap(),
+            knight_moves: deserialize(include_bytes!("../../data/moves/knight.bin")).unwrap(),
+            rook_moves: deserialize(include_bytes!("../../data/moves/rook.bin")).unwrap(),
+            bishop_moves: deserialize(include_bytes!("../../data/moves/bishop.bin")).unwrap(),
         }
     }
 }

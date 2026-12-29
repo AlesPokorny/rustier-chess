@@ -1,4 +1,5 @@
 use std::io::{ErrorKind, Read};
+use std::path::Path;
 use std::{collections::HashMap, fs::File, io::BufReader};
 
 use rand::rngs::ThreadRng;
@@ -34,10 +35,15 @@ impl OpeningBook {
     /// relative strength/frequency among moves for the same key u16
     /// GUI learning data - ignore when just reading a book u32
     pub fn load() -> Self {
-        let file = File::open(OPENING_BOOK_PATH).expect("Openings book file not found");
+        let Some(file) = open_book_file() else {
+            println!("info string no opening book found");
+            return Self::new();
+        };
+        let n_entries = file.metadata().map_or(0, |data| data.len() as usize / 16);
+
         let mut buf = BufReader::new(file);
 
-        let mut book = HashMap::with_capacity_and_hasher(11_123_374, ZobristBuildHasher::new());
+        let mut book = HashMap::with_capacity_and_hasher(n_entries, ZobristBuildHasher::new());
 
         let mut bytes = [0; 16];
 
@@ -88,4 +94,16 @@ impl OpeningBook {
 
         None
     }
+}
+
+fn open_book_file() -> Option<File> {
+    let next_to_program = std::env::current_exe()
+        .ok()
+        .and_then(|exe| Some(exe.parent()?.join("book.bin")));
+    let in_project = Path::new(env!("CARGO_MANIFEST_DIR")).join("data/openings/book.bin");
+
+    next_to_program
+        .into_iter()
+        .chain([in_project])
+        .find_map(|path| File::open(path).ok())
 }

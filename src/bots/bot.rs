@@ -24,6 +24,7 @@ use super::{pesto::PeSTO, time_control::TimeControl};
 const MIN_VALUE: i32 = -1_000_000;
 const MAX_VALUE: i32 = 1_000_000;
 const CHECKMATE_SCORE: i32 = 990_000;
+const MATE_THRESHOLD: i32 = CHECKMATE_SCORE - 1_000;
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Bound {
@@ -40,14 +41,54 @@ struct TranspositionEntry {
     best_move: Move,
 }
 
+fn score_to_tt(score: i32, ply: i32) -> i32 {
+    if score > MATE_THRESHOLD {
+        score + ply
+    } else if score < -MATE_THRESHOLD {
+        score - ply
+    } else {
+        score
+    }
+}
+
+fn score_from_tt(score: i32, ply: i32) -> i32 {
+    if score > MATE_THRESHOLD {
+        score - ply
+    } else if score < -MATE_THRESHOLD {
+        score + ply
+    } else {
+        score
+    }
+}
+
+const DEFAULT_HASH_MB: usize = 64;
+
+fn entries_for(megabytes: usize) -> usize {
+    megabytes * 1024 * 1024 / size_of::<(ZobristHash, TranspositionEntry)>()
+}
+
+fn uci_score(score: i32) -> String {
+    let moves_to_mate = (CHECKMATE_SCORE - score.abs() + 1) / 2;
+    if score > MATE_THRESHOLD {
+        format!("mate {}", moves_to_mate)
+    } else if score < -MATE_THRESHOLD {
+        format!("mate -{}", moves_to_mate)
+    } else {
+        format!("cp {}", score)
+    }
+}
+
 pub struct Bot {
     evaluation_cache: HashMap<ZobristHash, i32, ZobristBuildHasher>,
     transposition_table: HashMap<ZobristHash, TranspositionEntry, ZobristBuildHasher>,
     piece_values: [i32; 6],
     max_depth: u8,
+    depth_limit: Option<u8>,
     pesto: PeSTO,
     time_control: TimeControl,
     opening_book: OpeningBook,
+    own_book: bool,
+    max_entries: usize,
     rng: ThreadRng,
     stop_flag: Arc<AtomicBool>,
     killers: [[Move; 2]; 256], // u8::MAX = stupidly a lot but it doesn't take much space
@@ -71,9 +112,12 @@ impl Bot {
             ),
             piece_values,
             max_depth,
+            depth_limit: None,
             pesto: PeSTO::default(),
             time_control,
             opening_book: OpeningBook::load(),
+            own_book: true,
+            max_entries: entries_for(DEFAULT_HASH_MB),
             rng: rng(),
             stop_flag: Arc::new(AtomicBool::new(false)),
             killers: [[Move::new(); 2]; 256],
@@ -92,12 +136,30 @@ impl Bot {
         self.nodes_searched = 0;
     }
 
-    pub fn set_depth(&mut self, max_depth: u8) {
-        self.max_depth = max_depth
+    pub fn set_depth_limit(&mut self, depth_limit: Option<u8>) {
+        self.depth_limit = depth_limit
     }
 
     pub fn set_time_control(&mut self, time_control: TimeControl) {
         self.time_control = time_control
+    }
+
+    pub fn set_own_book(&mut self, own_book: bool) {
+        self.own_book = own_book
+    }
+
+    pub fn set_hash_size(&mut self, megabytes: usize) {
+        self.max_entries = entries_for(megabytes.clamp(1, 1024));
+        self.transposition_table = HashMap::default();
+    }
+
+    fn store(&mut self, hash: ZobristHash, entry: TranspositionEntry) {
+        if self.transposition_table.len() >= self.max_entries
+            && !self.transposition_table.contains_key(&hash)
+        {
+            self.transposition_table.clear();
+        }
+        self.transposition_table.insert(hash, entry);
     }
 
     fn mvv_lva_score(&self, board: &Board, the_move: &Move) -> i32 {
@@ -119,6 +181,7 @@ impl Bot {
         board: &mut Board,
         move_gen_masks: &MoveGenMasks,
         hasher: &ZobristHasher,
+        ply: i32,
     ) -> (i32, u64) {
         if self.stop_flag.load(Ordering::Relaxed) {
             return (0, 0);
@@ -133,7 +196,7 @@ impl Bot {
 
         if legal_moves.is_empty() {
             let score = if board.is_check(move_gen_masks) {
-                -CHECKMATE_SCORE
+                -CHECKMATE_SCORE + ply
             } else {
                 0
             };
@@ -157,7 +220,7 @@ impl Bot {
         for new_move in capture_moves {
             let unmake_move_helper = board.make_move(&new_move, hasher);
             let (opponent_score, nodes) =
-                self.quiescence(-beta, -alpha, board, move_gen_masks, hasher);
+                self.quiescence(-beta, -alpha, board, move_gen_masks, hasher, ply + 1);
             board.unmake_move(unmake_move_helper);
             let score = -opponent_score;
             nodes_checked += nodes;
@@ -187,6 +250,7 @@ impl Bot {
         beta: i32,
         depth: u8,
         allow_null: bool,
+        ply: i32,
     ) -> (i32, u64) {
         if board.check_repeat_draw() {
             return (0, 1);
@@ -196,17 +260,18 @@ impl Bot {
             return (0, 0);
         }
         if depth == 0 {
-            return self.quiescence(alpha, beta, board, move_gen_masks, hasher);
+            return self.quiescence(alpha, beta, board, move_gen_masks, hasher, ply);
         }
 
         let mut tt_move: Option<Move> = None;
         if let Some(entry) = self.transposition_table.get(&board.zobrist) {
             tt_move = Some(entry.best_move);
             if entry.depth >= depth {
+                let score = score_from_tt(entry.score, ply);
                 match entry.bound {
-                    Bound::Exact => return (entry.score, 1),
-                    Bound::Lower if entry.score >= beta => return (entry.score, 1),
-                    Bound::Upper if entry.score <= alpha => return (entry.score, 1),
+                    Bound::Exact => return (score, 1),
+                    Bound::Lower if score >= beta => return (score, 1),
+                    Bound::Upper if score <= alpha => return (score, 1),
                     _ => {}
                 }
             }
@@ -216,7 +281,7 @@ impl Bot {
         let mut legal_moves = board.get_legal_moves(move_gen_masks, hasher);
         if legal_moves.is_empty() {
             return if board.is_check(move_gen_masks) {
-                (-CHECKMATE_SCORE, 1)
+                (-CHECKMATE_SCORE + ply, 1)
             } else {
                 (0, 1)
             };
@@ -255,6 +320,7 @@ impl Bot {
                 -beta + 1,
                 depth - 3,
                 false,
+                ply + 1,
             );
             board.unmake_null_move(undo);
             nodes_checked += nodes;
@@ -274,11 +340,16 @@ impl Bot {
                 -alpha,
                 depth - 1,
                 true,
+                ply + 1,
             );
             let score = -opponent_score;
             nodes_checked += nodes;
 
             board.unmake_move(unmake_move_helper);
+
+            if self.stop_flag.load(Ordering::Relaxed) {
+                return (0, nodes_checked);
+            }
 
             if score >= beta {
                 let is_quiet = !board.all_pieces.read_square(&new_move.get_destination());
@@ -288,11 +359,11 @@ impl Bot {
                     slot[0] = *new_move;
                 }
                 best_move = *new_move;
-                self.transposition_table.insert(
+                self.store(
                     board.zobrist,
                     TranspositionEntry {
                         depth,
-                        score: beta,
+                        score: score_to_tt(beta, ply),
                         bound: Bound::Lower,
                         best_move,
                     },
@@ -310,11 +381,11 @@ impl Bot {
         } else {
             Bound::Upper
         };
-        self.transposition_table.insert(
+        self.store(
             board.zobrist,
             TranspositionEntry {
                 depth,
-                score: alpha,
+                score: score_to_tt(alpha, ply),
                 bound,
                 best_move,
             },
@@ -324,6 +395,10 @@ impl Bot {
     }
 
     fn get_opening_move(&mut self, board: &Board) -> Option<Move> {
+        if !self.own_book {
+            return None;
+        }
+
         if let Some(polyglot_move) = self
             .opening_book
             .get_weighted_random_move(&board.zobrist, &mut self.rng)
@@ -340,14 +415,15 @@ impl Bot {
         move_gen_masks: &MoveGenMasks,
         hasher: &ZobristHasher,
     ) -> Option<Move> {
-        if board.get_legal_moves(move_gen_masks, hasher).is_empty() {
+        let legal_moves = board.get_legal_moves(move_gen_masks, hasher);
+        if legal_moves.is_empty() {
             return None;
         }
 
-        self.stop_flag.store(false, Ordering::Relaxed);
+        let fallback_move = *board.get_legal_moves(move_gen_masks, hasher).first()?;
 
         if let Some(opening_move) = self.get_opening_move(board) {
-            println!("Playing a book move!");
+            println!("info string Playing a book move!");
             return Some(opening_move);
         }
 
@@ -355,7 +431,6 @@ impl Bot {
         let move_max_time =
             self.time_control
                 .get_move_time(&board.state.turn, board.state.full_moves) as u128;
-        println!("info time for move {}", move_max_time);
         let stop_flag = Arc::clone(&self.stop_flag);
         let time_thread = thread::spawn(move || loop {
             if move_start.elapsed().as_millis() > move_max_time {
@@ -365,32 +440,51 @@ impl Bot {
             if stop_flag.load(Ordering::Relaxed) {
                 return;
             }
-            thread::sleep(Duration::from_millis(300));
+            thread::sleep(Duration::from_millis(5));
         });
 
-        let mut results: Vec<Move> = Vec::with_capacity(self.max_depth as usize);
+        let max_depth = self.depth_limit.unwrap_or(self.max_depth);
+        let mut results: Vec<Move> = Vec::with_capacity(max_depth as usize);
 
-        for depth in 1..=self.max_depth {
+        let nodes_before = self.nodes_searched;
+
+        for depth in 1..=max_depth {
             let previous_best = results.last().copied();
             let (best_score, best_move) =
                 self.get_best_move_for_depth(depth, board, move_gen_masks, hasher, previous_best);
 
-            if best_score == CHECKMATE_SCORE {
-                self.stop_flag.store(true, Ordering::Relaxed);
-                time_thread.join().unwrap();
-                return Some(best_move);
+            let is_mate = best_score > MATE_THRESHOLD;
+            if !is_mate && self.stop_flag.load(Ordering::Relaxed) {
+                break;
             }
 
-            if self.stop_flag.load(Ordering::Relaxed) {
-                break;
+            let nodes = self.nodes_searched - nodes_before;
+            let elapsed = move_start.elapsed();
+            println!(
+                "info depth {} score {} nodes {} time {} nps {} pv {}",
+                depth,
+                uci_score(best_score),
+                nodes,
+                elapsed.as_millis(),
+                nodes as u128 * 1_000_000 / elapsed.as_micros().max(1),
+                best_move.to_long_string()
+            );
+
+            if is_mate {
+                self.stop_flag.store(true, Ordering::Relaxed);
+                time_thread.join().unwrap();
+                self.stop_flag.store(false, Ordering::Relaxed);
+                return Some(best_move);
             }
             results.push(best_move);
         }
         self.stop_flag.store(true, Ordering::Relaxed);
         time_thread.join().unwrap();
+        self.stop_flag.store(false, Ordering::Relaxed);
         results
             .into_iter()
             .rfind(|the_move| the_move != &Move::new())
+            .or(Some(fallback_move))
     }
 
     pub fn get_best_move_for_depth(
@@ -401,13 +495,10 @@ impl Bot {
         hasher: &ZobristHasher,
         previous_best: Option<Move>,
     ) -> (i32, Move) {
-        let mut nodes_checked = 0;
         let mut best_move = (MIN_VALUE, Move::new());
         let mut alpha = MIN_VALUE;
         let beta = MAX_VALUE;
         self.killers = [[Move::new(); 2]; 256];
-
-        let start = Instant::now();
 
         for new_move in board
             .get_legal_moves(move_gen_masks, hasher)
@@ -432,12 +523,13 @@ impl Bot {
                 -alpha,
                 depth - 1,
                 true,
+                1,
             );
             board.unmake_move(unmake_move_helper);
             self.nodes_searched += nodes;
             let score = -opponent_score;
 
-            if score == CHECKMATE_SCORE {
+            if score == CHECKMATE_SCORE - 1 {
                 return (score, new_move);
             }
 
@@ -445,17 +537,7 @@ impl Bot {
                 alpha = score;
                 best_move = (score, new_move);
             }
-            nodes_checked += nodes;
         }
-        let elapsed = start.elapsed().as_micros();
-
-        println!("info depth {} seldepth {}", depth, self.max_depth);
-        println!(
-            "info score cp {}  depth {} nodes {}",
-            alpha, depth, nodes_checked
-        );
-        println!("info nps {}", (nodes_checked as u128 * 1_000_000) / elapsed);
-        println!("Checked {} nodes", nodes_checked);
         best_move
     }
 
@@ -521,8 +603,14 @@ mod test_bot_evaluation {
         .unwrap();
         let mut bot = Bot::default();
 
-        let (_score, nodes_checked) =
-            bot.quiescence(MIN_VALUE, MAX_VALUE, &mut board, &move_gen_masks, &hasher);
+        let (_score, nodes_checked) = bot.quiescence(
+            MIN_VALUE,
+            MAX_VALUE,
+            &mut board,
+            &move_gen_masks,
+            &hasher,
+            0,
+        );
 
         assert!(
             nodes_checked > 1,

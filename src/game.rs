@@ -6,8 +6,9 @@ use crate::{moves::move_mask_gen::MoveGenMasks, utils::zobrist::ZobristHasher};
 
 use std::io::stdin;
 use std::process;
-use std::sync::atomic::Ordering;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{self, Receiver};
+use std::sync::Arc;
 use std::thread;
 
 pub struct UCIGame {
@@ -15,6 +16,7 @@ pub struct UCIGame {
     hasher: ZobristHasher,
     bot: Bot,
     board: Board,
+    searching: Arc<AtomicBool>,
 }
 
 impl UCIGame {
@@ -25,20 +27,28 @@ impl UCIGame {
             hasher: ZobristHasher::load(),
             bot: Bot::default(),
             board: Board::new(&hasher),
+            searching: Arc::new(AtomicBool::new(false)),
         }
     }
 
     pub fn uci_io_loop(&mut self) {
         let (tx, rx) = mpsc::channel();
         let stop_flag = self.bot.stop_handle();
+        let searching = self.searching.clone();
 
         let io_thread = thread::spawn(move || loop {
             let mut input = String::new();
-            stdin().read_line(&mut input).unwrap();
+            let bytes_read = stdin().read_line(&mut input).unwrap_or(0);
             input = input.trim().to_owned();
-            if input.as_str() == "stop" {
+            if input.split_whitespace().next() == Some("go") {
+                stop_flag.store(false, Ordering::Relaxed);
+                searching.store(true, Ordering::Relaxed);
+            } else if input == "isready" && searching.load(Ordering::Relaxed) {
+                println!("readyok");
+                continue;
+            } else if input == "stop" {
                 stop_flag.store(true, Ordering::Relaxed);
-            } else if input.as_str() == "quit" {
+            } else if bytes_read == 0 || input == "quit" {
                 process::exit(0);
             }
 
@@ -54,50 +64,55 @@ impl UCIGame {
         loop {
             if let Ok(input) = rx.recv() {
                 if !input.is_empty() {
-                    self.handle_command(input);
+                    self.handle_command(input, &rx);
                 }
             }
         }
     }
 
-    fn handle_command(&mut self, input: String) {
+    fn handle_command(&mut self, input: String, rx: &Receiver<String>) {
         let mut input: Vec<&str> = input.split_whitespace().collect();
         let command = input.remove(0);
 
         match command {
             "debug" => (),
-            "go" => self.uci_go(input),
+            "go" => self.uci_go(input, rx),
             "isready" => self.uci_is_ready(),
             "ponderhit" => (), // later (or never)
             "position" => self.uci_position(input),
-            "setoption" => (), // later
-            "stop" => (),      // done in uci_io_loop
+            "setoption" => self.uci_set_option(input),
+            "stop" => (), // done in uci_io_loop
             "uci" => self.uci_uci(),
-            "ucinewgame" => (),                            // not necessary?
+            "ucinewgame" => self.bot.reset(),
             "quit" => (),                                  // done in uci_io_loop
             "print_board" => println!("\n{}", self.board), // not UCI command
             _ => (),
         }
     }
 
-    fn uci_go(&mut self, args: Vec<&str>) {
+    fn uci_go(&mut self, args: Vec<&str>, rx: &Receiver<String>) {
         let mut wtime = u32::MAX;
         let mut btime = u32::MAX;
         let mut winc = 0;
         let mut binc = 0;
         let mut move_time: Option<u32> = None;
+        let mut depth_limit = None;
+        let mut moves_to_go = None;
 
         for i in 0..args.len() {
             match args[i] {
-                "infinite" => self.bot.set_depth(u8::MAX),
+                "infinite" => {
+                    depth_limit = Some(u8::MAX);
+                    move_time = Some(u32::MAX);
+                }
                 "searchmoves" => (),
                 "ponder" => (),
                 "wtime" => wtime = args[i + 1].parse::<u32>().unwrap(),
                 "btime" => btime = args[i + 1].parse::<u32>().unwrap(),
                 "winc" => winc = args[i + 1].parse::<u32>().unwrap(),
                 "binc" => binc = args[i + 1].parse::<u32>().unwrap(),
-                "movestogo" => (),
-                "depth" => self.bot.set_depth(args[i + 1].parse::<u8>().unwrap()),
+                "movestogo" => moves_to_go = args[i + 1].parse::<u32>().ok(),
+                "depth" => depth_limit = args[i + 1].parse::<u8>().ok(),
                 "nodes" => (),
                 "mate" => (),
                 "movetime" => move_time = Some(args[i + 1].parse::<u32>().unwrap()),
@@ -105,14 +120,22 @@ impl UCIGame {
             }
         }
 
-        let time_control = TimeControl::new(wtime, btime, winc, binc, move_time);
+        let time_control =
+            TimeControl::new(wtime, btime, winc, binc, move_time).with_moves_to_go(moves_to_go);
 
         self.bot.set_time_control(time_control);
+        self.bot.set_depth_limit(depth_limit);
 
-        match self
+        let best_move = self
             .bot
-            .get_best_move(&mut self.board, &self.move_gen_masks, &self.hasher)
-        {
+            .get_best_move(&mut self.board, &self.move_gen_masks, &self.hasher);
+
+        if args.contains(&"infinite") {
+            while rx.recv().is_ok_and(|line| line != "stop") {}
+        }
+        self.searching.store(false, Ordering::Relaxed);
+
+        match best_move {
             Some(bot_move) => {
                 self.board.make_move(&bot_move, &self.hasher);
                 println!("bestmove {}", bot_move.to_long_string());
@@ -125,8 +148,29 @@ impl UCIGame {
     fn uci_uci(&self) {
         println!("id name {}", env!("CARGO_PKG_NAME"));
         println!("id author {}", env!("CARGO_PKG_AUTHORS"));
-        // TODO: add options
+        println!("option name OwnBook type check default true");
+        println!("option name Clear Hash type button");
+        println!("option name Hash type spin default 64 min 1 max 1024");
         println!("uciok");
+    }
+
+    fn uci_set_option(&mut self, args: Vec<&str>) {
+        let line = args.join(" ");
+        let Some(option) = line.strip_prefix("name ") else {
+            return;
+        };
+        let (name, value) = option.split_once(" value ").unwrap_or((option, ""));
+
+        match name.to_lowercase().as_str() {
+            "ownbook" => self.bot.set_own_book(value == "true"),
+            "clear hash" => self.bot.reset(),
+            "hash" => {
+                if let Ok(megabytes) = value.parse() {
+                    self.bot.set_hash_size(megabytes);
+                }
+            }
+            _ => (),
+        }
     }
 
     fn uci_position(&mut self, mut args: Vec<&str>) {

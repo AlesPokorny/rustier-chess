@@ -11,6 +11,7 @@ pub struct TimeControl {
     winc: u32,
     binc: u32,
     move_time: Option<u32>,
+    moves_to_go: Option<u32>,
 }
 
 impl TimeControl {
@@ -21,7 +22,13 @@ impl TimeControl {
             winc,
             binc,
             move_time,
+            moves_to_go: None,
         }
+    }
+
+    pub fn with_moves_to_go(mut self, moves_to_go: Option<u32>) -> Self {
+        self.moves_to_go = moves_to_go;
+        self
     }
 
     pub fn get_move_time(&self, turn: &usize, moves_played: u16) -> u32 {
@@ -36,12 +43,17 @@ impl TimeControl {
         };
 
         let usable_time = time.saturating_sub(SAFETY_BUFFER_MS);
-        let moves_to_go = ASSUMED_GAME_LENGTH
-            .saturating_sub(moves_played as u32)
-            .max(MIN_MOVES_TO_GO);
+        let moves_to_go = self
+            .moves_to_go
+            .unwrap_or_else(|| {
+                ASSUMED_GAME_LENGTH
+                    .saturating_sub(moves_played as u32)
+                    .max(MIN_MOVES_TO_GO)
+            })
+            .max(1);
 
-        let budget = usable_time / moves_to_go + inc / 4 * 3;
-        let hard_cap = usable_time / MAX_CLOCK_FRACTION;
+        let budget = (usable_time / moves_to_go).saturating_add(inc / 4 * 3);
+        let hard_cap = usable_time / moves_to_go.clamp(2, MAX_CLOCK_FRACTION);
 
         budget.min(hard_cap)
     }
@@ -53,6 +65,7 @@ impl TimeControl {
             winc: u32::MAX,
             binc: u32::MAX,
             move_time: Some(u32::MAX),
+            moves_to_go: None,
         }
     }
 
