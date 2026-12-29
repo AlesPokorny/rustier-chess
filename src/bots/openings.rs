@@ -79,6 +79,9 @@ impl OpeningBook {
     ) -> Option<PolyglotMove> {
         if let Some(moves) = self.0.get(zobrist) {
             let total_weights: u64 = moves.iter().map(|mv| mv.weight as u64).sum();
+            if total_weights == 0 {
+                return None;
+            }
 
             let mut goal = rng.random_range(0..total_weights);
 
@@ -106,4 +109,42 @@ fn open_book_file() -> Option<File> {
         .into_iter()
         .chain([in_project])
         .find_map(|path| File::open(path).ok())
+}
+
+#[cfg(test)]
+mod test_openings {
+    use super::*;
+
+    fn book_with(weights: &[(u16, u16)]) -> OpeningBook {
+        let mut book = OpeningBook::new();
+        let entries = weights
+            .iter()
+            .map(|&(mv, weight)| BookEntry::new(PolyglotMove(mv), weight))
+            .collect();
+        book.0.insert(ZobristHash::new(1), entries);
+        book
+    }
+
+    fn pick(book: &OpeningBook, hash: u64) -> Option<u16> {
+        book.get_weighted_random_move(&ZobristHash::new(hash), &mut rand::rng())
+            .map(|mv| mv.0)
+    }
+
+    #[test]
+    fn unknown_position_has_no_move() {
+        assert_eq!(pick(&book_with(&[(7, 1)]), 2), None);
+    }
+
+    #[test]
+    fn moves_with_zero_weight_are_never_picked() {
+        let book = book_with(&[(1, 0), (2, 5), (3, 0)]);
+        for _ in 0..100 {
+            assert_eq!(pick(&book, 1), Some(2));
+        }
+    }
+
+    #[test]
+    fn position_with_only_zero_weights_has_no_move() {
+        assert_eq!(pick(&book_with(&[(1, 0)]), 1), None);
+    }
 }

@@ -202,3 +202,71 @@ impl Display for Move {
         write!(f, "{}", self.to_long_string())
     }
 }
+
+#[cfg(test)]
+mod test_moves_utils {
+    use super::*;
+    use crate::utils::zobrist::ZobristHasher;
+
+    fn square(name: &str) -> Square {
+        Square::from_str(name).unwrap()
+    }
+
+    fn convert(fen: &str, origin: &str, destination: &str, promotion: u16) -> Move {
+        let hasher = ZobristHasher::load();
+        let board = Board::from_fen(fen, &hasher).unwrap();
+        let polyglot_move = PolyglotMove(
+            (promotion << 12) | (square(origin).as_u16() << 6) | square(destination).as_u16(),
+        );
+        Move::from_polyglot_move(&polyglot_move, &board)
+    }
+
+    #[test]
+    fn long_string_round_trips() {
+        for text in ["e2e4", "a1h8", "a7a8q", "b7b8r", "c2c1b", "h2h1n"] {
+            assert_eq!(Move::from_long_str(text).to_long_string(), text);
+        }
+    }
+
+    #[test]
+    fn equality_ignores_the_special_move_flags() {
+        let plain = Move::from_long_str("e1g1");
+        let mut castling = plain;
+        castling.set_castling();
+        assert!(plain == castling);
+    }
+
+    #[test]
+    fn polyglot_castling_becomes_a_two_square_king_move() {
+        let white = "r3k2r/8/8/8/8/8/8/R3K2R w KQkq - 0 1";
+        let black = "r3k2r/8/8/8/8/8/8/R3K2R b KQkq - 0 1";
+        for (fen, origin, rook, expected) in [
+            (white, "e1", "h1", "e1g1"),
+            (white, "e1", "a1", "e1c1"),
+            (black, "e8", "h8", "e8g8"),
+            (black, "e8", "a8", "e8c8"),
+        ] {
+            let converted = convert(fen, origin, rook, 0);
+            assert_eq!(converted.to_long_string(), expected);
+            assert_eq!(converted.special_move(), 3);
+        }
+    }
+
+    #[test]
+    fn polyglot_promotion_piece_is_translated() {
+        let fen = "4k3/P7/8/8/8/8/8/4K3 w - - 0 1";
+        for (promotion, expected) in [(1, "a7a8n"), (2, "a7a8b"), (3, "a7a8r"), (4, "a7a8q")] {
+            assert_eq!(
+                convert(fen, "a7", "a8", promotion).to_long_string(),
+                expected
+            );
+        }
+    }
+
+    #[test]
+    fn polyglot_en_passant_is_flagged() {
+        let converted = convert("4k3/8/8/3pP3/8/8/8/4K3 w - d6 0 1", "e5", "d6", 0);
+        assert_eq!(converted.to_long_string(), "e5d6");
+        assert_eq!(converted.special_move(), 2);
+    }
+}

@@ -211,3 +211,87 @@ impl Default for UCIGame {
         Self::new()
     }
 }
+
+#[cfg(test)]
+mod test_uci_game {
+    use super::*;
+    use crate::types::piece::Color;
+    use std::sync::mpsc::TryRecvError;
+
+    const MATE_IN_ONE: &str = "k7/5R2/6Q1/8/8/8/8/5K2 w - - 0 1";
+
+    fn run(game: &mut UCIGame, commands: &[&str]) {
+        let (_tx, rx) = mpsc::channel();
+        for command in commands {
+            game.handle_command(command.to_string(), &rx);
+        }
+    }
+
+    fn placement(game: &UCIGame) -> String {
+        let fen = game.board.get_fen();
+        fen.split_whitespace().next().unwrap().to_owned()
+    }
+
+    #[test]
+    fn position_applies_the_listed_moves() {
+        let mut game = UCIGame::new();
+        run(&mut game, &["position startpos moves e2e4 e7e5"]);
+        assert_eq!(
+            placement(&game),
+            "rnbqkbnr/pppp1ppp/8/4p3/4P3/8/PPPP1PPP/RNBQKBNR"
+        );
+
+        run(
+            &mut game,
+            &["position fen r3k2r/8/8/8/8/8/8/R3K2R w KQkq - 0 1 moves e1g1"],
+        );
+        assert_eq!(placement(&game), "r3k2r/8/8/8/8/8/8/R4RK1");
+
+        run(
+            &mut game,
+            &["position fen 4k3/P7/8/8/8/8/8/4K3 w - - 0 1 moves a7a8n"],
+        );
+        assert_eq!(placement(&game), "N3k3/8/8/8/8/8/8/4K3");
+    }
+
+    #[test]
+    fn position_ignores_an_illegal_move() {
+        let mut game = UCIGame::new();
+        run(&mut game, &["position startpos moves e2e5"]);
+        assert_eq!(
+            placement(&game),
+            "rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR"
+        );
+    }
+
+    #[test]
+    fn go_plays_the_move_on_the_board() {
+        let mut game = UCIGame::new();
+        run(
+            &mut game,
+            &["setoption name OwnBook value false", "go depth 2"],
+        );
+        assert!(game.board.state.turn == Color::BLACK);
+    }
+
+    #[test]
+    fn go_on_a_finished_game_leaves_the_board_alone() {
+        let mut game = UCIGame::new();
+        let fen = "rnb1kbnr/pppp1ppp/8/4p3/6Pq/5P2/PPPPP2P/RNBQKBNR w KQkq - 1 3";
+        run(&mut game, &[&format!("position fen {fen}"), "go depth 2"]);
+        assert_eq!(game.board.get_fen(), fen);
+    }
+
+    #[test]
+    fn go_infinite_consumes_the_stop_before_answering() {
+        let mut game = UCIGame::new();
+        run(&mut game, &[&format!("position fen {MATE_IN_ONE}")]);
+        let (tx, rx) = mpsc::channel();
+        tx.send("stop".to_string()).unwrap();
+
+        game.handle_command("go infinite".to_string(), &rx);
+
+        assert_eq!(rx.try_recv(), Err(TryRecvError::Empty));
+        assert!(game.board.state.turn == Color::BLACK);
+    }
+}

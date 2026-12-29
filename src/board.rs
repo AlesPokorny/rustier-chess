@@ -44,7 +44,7 @@ impl Board {
         if self.state.half_moves < 6 {
             return false;
         }
-        let window_start = pos_history_len.saturating_sub(self.state.half_moves as usize);
+        let window_start = pos_history_len.saturating_sub(self.state.half_moves as usize + 1);
         self.position_history[window_start..pos_history_len]
             .iter()
             .filter(|history| history == &&self.zobrist)
@@ -744,5 +744,47 @@ mod test_board {
         for fen in fens {
             assert_eq!(Board::from_fen(fen, &hasher).unwrap().get_fen(), fen);
         }
+    }
+
+    fn play(board: &mut Board, moves: &[&str], hasher: &ZobristHasher) {
+        let move_gen_masks = MoveGenMasks::load();
+        for text in moves {
+            board.check_and_make_move(&Move::from_long_str(text), &move_gen_masks, hasher);
+        }
+    }
+
+    #[test]
+    fn null_move_passes_the_turn_and_can_be_undone() {
+        let hasher = ZobristHasher::load();
+        let fen = "rnbqkbnr/ppp1p1pp/8/3pPp2/8/8/PPPP1PPP/RNBQKBNR w KQkq f6 0 3";
+        let passed = "rnbqkbnr/ppp1p1pp/8/3pPp2/8/8/PPPP1PPP/RNBQKBNR b KQkq - 0 3";
+        let mut board = Board::from_fen(fen, &hasher).unwrap();
+        let original_hash = board.zobrist;
+
+        let helper = board.make_null_move(&hasher);
+        assert!(board.zobrist == Board::from_fen(passed, &hasher).unwrap().zobrist);
+
+        board.unmake_null_move(helper);
+        assert!(board.zobrist == original_hash);
+        assert_eq!(board.get_fen(), fen);
+        assert_eq!(board.position_history.len(), 1);
+    }
+
+    #[test]
+    fn one_repetition_is_not_a_draw() {
+        let hasher = ZobristHasher::load();
+        let mut board = Board::new(&hasher);
+        play(&mut board, &["g1f3", "g8f6", "f3g1", "f6g8"], &hasher);
+        assert!(!board.check_repeat_draw());
+    }
+
+    #[test]
+    fn third_occurrence_of_a_position_is_a_draw() {
+        let hasher = ZobristHasher::load();
+        let mut board = Board::new(&hasher);
+        let cycle = ["g1f3", "g8f6", "f3g1", "f6g8"];
+        play(&mut board, &cycle, &hasher);
+        play(&mut board, &cycle, &hasher);
+        assert!(board.check_repeat_draw());
     }
 }

@@ -660,4 +660,139 @@ mod test_bot_evaluation {
 
         // println!("{}", best_move);
     }
+
+    fn entry() -> TranspositionEntry {
+        TranspositionEntry {
+            depth: 1,
+            score: 0,
+            bound: Bound::Exact,
+            best_move: Move::new(),
+        }
+    }
+
+    fn search_score(fen: &str, depth: u8) -> i32 {
+        let move_gen_masks = MoveGenMasks::load();
+        let hasher = ZobristHasher::load();
+        let mut board = Board::from_fen(fen, &hasher).unwrap();
+        let mut bot = Bot::with_depth(depth, TimeControl::max());
+        bot.get_best_move_for_depth(depth, &mut board, &move_gen_masks, &hasher, None)
+            .0
+    }
+
+    #[test]
+    fn uci_score_formats_centipawns_and_mates() {
+        assert_eq!(uci_score(35), "cp 35");
+        assert_eq!(uci_score(-35), "cp -35");
+        assert_eq!(uci_score(CHECKMATE_SCORE - 1), "mate 1");
+        assert_eq!(uci_score(CHECKMATE_SCORE - 3), "mate 2");
+        assert_eq!(uci_score(-CHECKMATE_SCORE + 2), "mate -1");
+        assert_eq!(uci_score(-CHECKMATE_SCORE + 4), "mate -2");
+    }
+
+    #[test]
+    fn mate_scores_are_stored_relative_to_the_node() {
+        for score in [CHECKMATE_SCORE - 5, -CHECKMATE_SCORE + 5, 120, -120] {
+            assert_eq!(score_from_tt(score_to_tt(score, 3), 3), score);
+        }
+        assert_eq!(
+            score_from_tt(score_to_tt(CHECKMATE_SCORE - 5, 3), 1),
+            CHECKMATE_SCORE - 3
+        );
+        assert_eq!(score_to_tt(120, 3), 120);
+    }
+
+    #[test]
+    fn search_scores_a_mate_in_one() {
+        let score = search_score("k7/5R2/6Q1/8/8/8/8/5K2 w - - 0 1", 3);
+        assert_eq!(score, CHECKMATE_SCORE - 1);
+    }
+
+    #[test]
+    fn search_scores_getting_mated() {
+        let score = search_score("k7/5R2/6Q1/8/8/8/8/5K2 b - - 0 1", 4);
+        assert_eq!(score, -CHECKMATE_SCORE + 2);
+    }
+
+    #[test]
+    fn full_transposition_table_is_cleared_for_a_new_position() {
+        let mut bot = Bot::with_depth(1, TimeControl::max());
+        bot.max_entries = 2;
+        bot.store(ZobristHash::new(1), entry());
+        bot.store(ZobristHash::new(2), entry());
+        bot.store(ZobristHash::new(2), entry());
+        assert_eq!(bot.transposition_table.len(), 2);
+
+        bot.store(ZobristHash::new(3), entry());
+        assert_eq!(bot.transposition_table.len(), 1);
+        assert!(bot.transposition_table.contains_key(&ZobristHash::new(3)));
+    }
+
+    #[test]
+    fn hash_size_is_clamped_and_empties_the_table() {
+        let mut bot = Bot::with_depth(1, TimeControl::max());
+        bot.store(ZobristHash::new(1), entry());
+
+        bot.set_hash_size(0);
+        assert_eq!(bot.max_entries, entries_for(1));
+        assert!(bot.transposition_table.is_empty());
+
+        bot.set_hash_size(5_000);
+        assert_eq!(bot.max_entries, entries_for(1024));
+    }
+
+    #[test]
+    fn reset_forgets_the_previous_search() {
+        let mut bot = Bot::with_depth(1, TimeControl::max());
+        bot.store(ZobristHash::new(1), entry());
+        bot.nodes_searched = 10;
+
+        bot.reset();
+
+        assert!(bot.transposition_table.is_empty());
+        assert_eq!(bot.nodes_searched(), 0);
+    }
+
+    #[test]
+    fn disabled_own_book_gives_no_opening_move() {
+        let hasher = ZobristHasher::load();
+        let board = Board::new(&hasher);
+        let mut bot = Bot::with_depth(1, TimeControl::max());
+        bot.set_own_book(false);
+        assert!(bot.get_opening_move(&board).is_none());
+    }
+
+    #[test]
+    fn depth_limit_applies_until_it_is_removed() {
+        let move_gen_masks = MoveGenMasks::load();
+        let hasher = ZobristHasher::load();
+        let mut board = Board::new(&hasher);
+        let mut bot = Bot::with_depth(4, TimeControl::max());
+        bot.set_own_book(false);
+
+        bot.set_depth_limit(Some(1));
+        bot.get_best_move(&mut board, &move_gen_masks, &hasher);
+        let limited_nodes = bot.nodes_searched();
+
+        bot.reset();
+        bot.set_depth_limit(None);
+        bot.get_best_move(&mut board, &move_gen_masks, &hasher);
+
+        assert!(bot.nodes_searched() > limited_nodes);
+    }
+
+    #[test]
+    fn search_stopped_before_it_starts_still_returns_a_move() {
+        let move_gen_masks = MoveGenMasks::load();
+        let hasher = ZobristHasher::load();
+        let mut board = Board::new(&hasher);
+        let mut bot = Bot::with_depth(4, TimeControl::max());
+        bot.set_own_book(false);
+        bot.stop_handle().store(true, Ordering::Relaxed);
+
+        let best_move = bot.get_best_move(&mut board, &move_gen_masks, &hasher);
+
+        assert!(best_move.is_some());
+        assert!(bot.transposition_table.is_empty());
+        assert!(!bot.stop_flag.load(Ordering::Relaxed));
+    }
 }

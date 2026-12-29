@@ -113,4 +113,26 @@ mod test_time_control {
         time_control.get_move_time(&Color::WHITE, 0);
         time_control.get_move_time(&Color::BLACK, u16::MAX);
     }
+
+    #[test]
+    fn moves_to_go_splits_the_remaining_time() {
+        let time_control = TimeControl::new(60_050, 60_050, 0, 0, None).with_moves_to_go(Some(10));
+        assert_eq!(time_control.get_move_time(&Color::WHITE, 1), 6_000);
+    }
+
+    #[test]
+    fn last_move_before_the_time_control_uses_at_most_half_the_clock() {
+        for moves_to_go in [0, 1, 2] {
+            let time_control =
+                TimeControl::new(60_050, 60_050, 0, 0, None).with_moves_to_go(Some(moves_to_go));
+            assert_eq!(time_control.get_move_time(&Color::WHITE, 1), 30_000);
+        }
+    }
+
+    #[test]
+    fn huge_clock_with_one_move_to_go_does_not_overflow() {
+        let time_control = TimeControl::new(u32::MAX, u32::MAX, u32::MAX, u32::MAX, None)
+            .with_moves_to_go(Some(1));
+        time_control.get_move_time(&Color::BLACK, 1);
+    }
 }
