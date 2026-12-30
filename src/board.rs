@@ -165,6 +165,8 @@ impl Board {
         let prev_hash = self.zobrist;
         let prev_castling: Castling = self.state.castling;
 
+        self.zobrist ^= hasher.hash_castling(self);
+
         let move_bb =
             BitBoard::zeros_with_one_bit(&origin) ^ BitBoard::zeros_with_one_bit(&destination);
 
@@ -271,7 +273,6 @@ impl Board {
                 self.zobrist ^=
                     hasher.hash_piece_at_square(&Pieces::ROOK, &self.state.turn, &rook_destination);
                 self.state.castling.remove_color_castling(self.state.turn);
-                self.state.reset_half_move();
             }
             _ => panic!("Boom, invalid special move"),
         }
@@ -282,36 +283,33 @@ impl Board {
                     .is_empty()
             {
                 self.state.castling.remove_white_long();
-                self.zobrist ^= hasher.hash_castling_white_long();
             }
             if self.state.castling.white_short()
                 && (self.pieces[Color::WHITE][Pieces::ROOK] & WHITE_SHORT_ROOK_STARTING_MASK)
                     .is_empty()
             {
                 self.state.castling.remove_white_short();
-                self.zobrist ^= hasher.hash_castling_white_short();
             }
             if self.state.castling.black_long()
                 && (self.pieces[Color::BLACK][Pieces::ROOK] & BLACK_LONG_ROOK_STARTING_MASK)
                     .is_empty()
             {
                 self.state.castling.remove_black_long();
-                self.zobrist ^= hasher.hash_castling_black_long();
             }
             if self.state.castling.black_short()
                 && (self.pieces[Color::BLACK][Pieces::ROOK] & BLACK_SHORT_ROOK_STARTING_MASK)
                     .is_empty()
             {
                 self.state.castling.remove_black_short();
-                self.zobrist ^= hasher.hash_castling_black_short();
             }
             if self.state.castling.can_color_castle(self.state.turn)
                 && moving_piece_type == Pieces::KING
             {
                 self.state.castling.remove_color_castling(self.state.turn);
-                self.zobrist ^= hasher.hash_castling_color(self.state.turn);
             }
         }
+
+        self.zobrist ^= hasher.hash_castling(self);
 
         self.zobrist ^= hasher.turn_hash();
         self.sync_all_pieces();
@@ -786,5 +784,37 @@ mod test_board {
         play(&mut board, &cycle, &hasher);
         play(&mut board, &cycle, &hasher);
         assert!(board.check_repeat_draw());
+    }
+
+    #[test]
+    fn hash_stays_correct_when_castling_rights_change() {
+        let hasher = ZobristHasher::load();
+        let cases = [
+            (
+                "r3k2r/8/8/8/8/8/8/R3K2R w KQkq - 0 1",
+                "e1g1",
+                "r3k2r/8/8/8/8/8/8/R4RK1 b kq - 1 1",
+            ),
+            (
+                "r3k2r/8/8/8/8/8/8/R3K2R w Kkq - 0 1",
+                "e1g1",
+                "r3k2r/8/8/8/8/8/8/R4RK1 b kq - 1 1",
+            ),
+            (
+                "r3k2r/8/8/8/8/8/8/R3K2R w Kkq - 0 1",
+                "e1e2",
+                "r3k2r/8/8/8/8/8/4K3/R6R b kq - 1 1",
+            ),
+        ];
+
+        for (before, the_move, after) in cases {
+            let mut board = Board::from_fen(before, &hasher).unwrap();
+            play(&mut board, &[the_move], &hasher);
+            let expected = Board::from_fen(after, &hasher).unwrap();
+            assert!(
+                board.zobrist == expected.zobrist,
+                "wrong hash after {the_move} from {before}"
+            );
+        }
     }
 }

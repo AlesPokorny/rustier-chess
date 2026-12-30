@@ -172,6 +172,13 @@ impl Move {
 
         output
     }
+
+    pub fn is_en_passant_capture(&self, board: &Board) -> bool {
+        board.state.en_passant == Some(self.get_destination())
+            && board
+                .get_piece_on_square(&self.get_origin())
+                .is_some_and(|piece| piece.piece == Pieces::PAWN)
+    }
 }
 
 impl PartialEq for Move {

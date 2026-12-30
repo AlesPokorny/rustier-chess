@@ -79,6 +79,10 @@ fn uci_score(score: i32) -> String {
     }
 }
 
+fn n_plies_to_reduce(depth: u8, move_index: usize) -> u8 {
+    ((depth as f64).ln() * (move_index as f64).ln() / 2.25 + 0.75) as u8
+}
+
 #[derive(Default)]
 pub struct SearchLimits {
     pub depth: Option<u8>,
@@ -248,15 +252,21 @@ impl Bot {
         }
         self.count_node();
 
-        let mut best_value = self.pesto.calculate_score(board);
-        if best_value >= beta {
+        let is_in_check = board.is_check(move_gen_masks);
+
+        let mut best_value = if is_in_check {
+            -CHECKMATE_SCORE + ply
+        } else {
+            self.pesto.calculate_score(board)
+        };
+        if !is_in_check && best_value >= beta {
             return (best_value, 1);
         }
 
         let legal_moves = board.get_legal_moves(move_gen_masks, hasher);
 
         if legal_moves.is_empty() {
-            let score = if board.is_check(move_gen_masks) {
+            let score = if is_in_check {
                 -CHECKMATE_SCORE + ply
             } else {
                 0
@@ -266,19 +276,27 @@ impl Bot {
 
         let mut nodes_checked = 1;
 
-        if alpha < best_value {
+        if !is_in_check && alpha < best_value {
             alpha = best_value;
         }
 
-        let capture_moves: Vec<Move> = legal_moves
-            .into_iter()
-            .filter(|legal_move| {
-                board.colors[board.state.opponent].read_square(&legal_move.get_destination())
-            })
-            .sorted_by_key(|the_move| -self.mvv_lva_score(board, the_move))
-            .collect();
+        let mut moves_to_search = legal_moves;
 
-        for new_move in capture_moves {
+        if !is_in_check {
+            // captures
+            moves_to_search = moves_to_search
+                .into_iter()
+                .filter(|legal_move| {
+                    board.colors[board.state.opponent].read_square(&legal_move.get_destination())
+                        || legal_move.is_en_passant_capture(board)
+                        || (legal_move.special_move() == 1
+                            && legal_move.get_promotion_piece() == Pieces::QUEEN)
+                })
+                .sorted_by_key(|the_move| -self.mvv_lva_score(board, the_move))
+                .collect();
+        }
+
+        for new_move in moves_to_search {
             let unmake_move_helper = board.make_move(&new_move, hasher);
             let (opponent_score, nodes) =
                 self.quiescence(-beta, -alpha, board, move_gen_masks, hasher, ply + 1);
@@ -316,6 +334,14 @@ impl Bot {
         if board.check_repeat_draw() {
             return (0, 1);
         }
+
+        let is_check = board.is_check(move_gen_masks);
+
+        if board.state.half_moves >= 100
+            && (!is_check || !board.get_legal_moves(move_gen_masks, hasher).is_empty())
+        {
+            return (0, 1);
+        }
         // TODO: Figure out a better way to stop instead of returning 0
         if self.stop_flag.load(Ordering::Relaxed) {
             return (0, 0);
@@ -342,14 +368,14 @@ impl Bot {
         let mut nodes_checked = 0;
         let mut legal_moves = board.get_legal_moves(move_gen_masks, hasher);
         if legal_moves.is_empty() {
-            return if board.is_check(move_gen_masks) {
+            return if is_check {
                 (-CHECKMATE_SCORE + ply, 1)
             } else {
                 (0, 1)
             };
         }
 
-        let [killer_1, killer_2] = self.killers[depth as usize];
+        let [killer_1, killer_2] = self.killers[ply as usize];
 
         legal_moves.sort_by_key(|the_move| {
             if tt_move == Some(*the_move) {
@@ -376,7 +402,7 @@ impl Bot {
             | own_pieces[Pieces::KNIGHT])
             .is_empty();
 
-        if allow_null && has_pieces && depth >= 3 && !board.is_check(move_gen_masks) {
+        if allow_null && has_pieces && depth >= 3 && !is_check {
             let undo = board.make_null_move(hasher);
             let (score, nodes) = self.alpha_beta(
                 board,
@@ -396,20 +422,53 @@ impl Bot {
             }
         }
 
-        for new_move in legal_moves.iter() {
+        for (move_i, new_move) in legal_moves.iter().enumerate() {
+            let is_lmr = move_i >= 3
+                && depth >= 3
+                && !is_check
+                && new_move.special_move() == 0
+                && board
+                    .get_piece_on_square(&new_move.get_destination())
+                    .is_none()
+                && ![killer_1, killer_2].contains(new_move)
+                && !new_move.is_en_passant_capture(board);
+
             let unmake_move_helper = board.make_move(new_move, hasher);
-            let (opponent_score, nodes) = self.alpha_beta(
-                board,
-                move_gen_masks,
-                hasher,
-                -beta,
-                -alpha,
-                depth - 1,
-                true,
-                ply + 1,
-            );
-            let score = -opponent_score;
-            nodes_checked += nodes;
+            let mut needs_full_search = true;
+            let mut score = 0;
+
+            if is_lmr && !board.is_check(move_gen_masks) {
+                let n_ply_to_reduce = n_plies_to_reduce(depth, move_i).clamp(1, depth - 2);
+                let (opponent_score, nodes) = self.alpha_beta(
+                    board,
+                    move_gen_masks,
+                    hasher,
+                    -alpha - 1,
+                    -alpha,
+                    depth - n_ply_to_reduce - 1,
+                    true,
+                    ply + 1,
+                );
+
+                score = -opponent_score;
+                nodes_checked += nodes;
+                needs_full_search = -opponent_score > alpha;
+            }
+
+            if needs_full_search {
+                let (opponent_score, nodes) = self.alpha_beta(
+                    board,
+                    move_gen_masks,
+                    hasher,
+                    -beta,
+                    -alpha,
+                    depth - 1,
+                    true,
+                    ply + 1,
+                );
+                nodes_checked += nodes;
+                score = -opponent_score;
+            }
 
             board.unmake_move(unmake_move_helper);
 
@@ -419,7 +478,7 @@ impl Bot {
 
             if score >= beta {
                 let is_quiet = !board.all_pieces.read_square(&new_move.get_destination());
-                let slot = &mut self.killers[depth as usize];
+                let slot = &mut self.killers[ply as usize];
                 if is_quiet && slot[0] != *new_move {
                     slot[1] = slot[0];
                     slot[0] = *new_move;

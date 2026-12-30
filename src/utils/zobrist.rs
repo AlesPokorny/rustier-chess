@@ -108,11 +108,6 @@ impl ZobristHasher {
         self.array[771]
     }
 
-    pub fn hash_castling_color(&self, color: usize) -> ZobristHash {
-        let i = 768 + (2 * color);
-        self.array[i] ^ self.array[i + 1]
-    }
-
     pub fn hash_castling(&self, board: &Board) -> ZobristHash {
         let mut zobrist_hash = ZobristHash::new(0);
 
