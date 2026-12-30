@@ -15,6 +15,15 @@ impl Square {
         Self(bit)
     }
 
+    pub fn parse(text: &str) -> Option<Self> {
+        match text.as_bytes() {
+            [file @ b'a'..=b'h', rank @ b'1'..=b'8'] => {
+                Some(Self((rank - b'1') * 8 + (file - b'a')))
+            }
+            _ => None,
+        }
+    }
+
     pub fn as_u8(&self) -> u8 {
         self.0
     }

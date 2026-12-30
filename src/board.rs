@@ -1,7 +1,6 @@
 use std::error::Error;
 use std::fmt;
 use std::ops::{Add, Sub};
-use std::str::FromStr;
 
 use crate::moves::move_mask_gen::MoveGenMasks;
 use crate::moves::moves_calculation::{
@@ -402,13 +401,14 @@ impl Board {
         the_move: &Move,
         move_gen_masks: &MoveGenMasks,
         hasher: &ZobristHasher,
-    ) {
+    ) -> bool {
         for possible_move in self.get_legal_moves(move_gen_masks, hasher) {
             if &possible_move == the_move {
                 self.make_move(&possible_move, hasher);
-                return;
+                return true;
             }
         }
+        false
     }
 
     pub fn empty() -> Self {
@@ -485,7 +485,7 @@ impl Board {
             let mut file = 0_usize;
             for fen_char in rank_str.chars() {
                 if (rank > 7) | (file > 7) {
-                    panic!("Invalid fen");
+                    return Err("Invalid fen")?;
                 }
 
                 let fen_char_digit = fen_char as usize;
@@ -507,7 +507,7 @@ impl Board {
                         'b' => Pieces::BISHOP,
                         'k' => Pieces::KING,
                         'q' => Pieces::QUEEN,
-                        _ => panic!("Invalid fen char"),
+                        _ => return Err("Invalid fen char")?,
                     };
                     let piece_square = Square::new((rank * 8 + file) as u8);
                     pieces[piece_color][piece_kind].set_one(&piece_square);
@@ -540,9 +540,9 @@ impl Board {
         let en_passant = if fen_parts[3] == "-" {
             None
         } else {
-            match Square::from_str(fen_parts[3]) {
-                Ok(square) => Some(square),
-                Err(_) => return Err("Error parsing en passant square")?,
+            match Square::parse(fen_parts[3]) {
+                Some(square) => Some(square),
+                None => return Err("Error parsing en passant square")?,
             }
         };
 

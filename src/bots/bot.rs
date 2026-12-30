@@ -78,12 +78,21 @@ fn uci_score(score: i32) -> String {
     }
 }
 
+#[derive(Default)]
+pub struct SearchLimits {
+    pub depth: Option<u8>,
+    pub nodes: Option<u64>,
+    pub mate: Option<u8>,
+    pub root_moves: Vec<Move>,
+}
+
 pub struct Bot {
     evaluation_cache: HashMap<ZobristHash, i32, ZobristBuildHasher>,
     transposition_table: HashMap<ZobristHash, TranspositionEntry, ZobristBuildHasher>,
     piece_values: [i32; 6],
     max_depth: u8,
-    depth_limit: Option<u8>,
+    limits: SearchLimits,
+    node_stop: Option<u64>,
     pesto: PeSTO,
     time_control: TimeControl,
     opening_book: OpeningBook,
@@ -112,7 +121,8 @@ impl Bot {
             ),
             piece_values,
             max_depth,
-            depth_limit: None,
+            limits: SearchLimits::default(),
+            node_stop: None,
             pesto: PeSTO::default(),
             time_control,
             opening_book: OpeningBook::load(),
@@ -136,8 +146,8 @@ impl Bot {
         self.nodes_searched = 0;
     }
 
-    pub fn set_depth_limit(&mut self, depth_limit: Option<u8>) {
-        self.depth_limit = depth_limit
+    pub fn set_limits(&mut self, limits: SearchLimits) {
+        self.limits = limits
     }
 
     pub fn set_time_control(&mut self, time_control: TimeControl) {
@@ -160,6 +170,59 @@ impl Bot {
             self.transposition_table.clear();
         }
         self.transposition_table.insert(hash, entry);
+    }
+
+    fn count_node(&mut self) {
+        self.nodes_searched += 1;
+        if self
+            .node_stop
+            .is_some_and(|node_stop| self.nodes_searched >= node_stop)
+        {
+            self.stop_flag.store(true, Ordering::Relaxed);
+        }
+    }
+
+    fn hash_full(&self) -> usize {
+        (self.transposition_table.len() * 1000 / self.max_entries).min(1000)
+    }
+
+    fn principal_variation(
+        &self,
+        board: &mut Board,
+        move_gen_masks: &MoveGenMasks,
+        hasher: &ZobristHasher,
+        first_move: Move,
+        depth: u8,
+    ) -> String {
+        let mut line = Vec::new();
+        let mut undo = Vec::new();
+        let mut next_move = Some(first_move);
+
+        while let Some(candidate) = next_move {
+            let Some(legal_move) = board
+                .get_legal_moves(move_gen_masks, hasher)
+                .into_iter()
+                .find(|legal_move| *legal_move == candidate)
+            else {
+                break;
+            };
+            line.push(legal_move.to_long_string());
+            undo.push(board.make_move(&legal_move, hasher));
+
+            if line.len() >= depth as usize || board.check_repeat_draw() {
+                break;
+            }
+            next_move = self
+                .transposition_table
+                .get(&board.zobrist)
+                .filter(|entry| entry.bound == Bound::Exact)
+                .map(|entry| entry.best_move);
+        }
+
+        while let Some(helper) = undo.pop() {
+            board.unmake_move(helper);
+        }
+        line.join(" ")
     }
 
     fn mvv_lva_score(&self, board: &Board, the_move: &Move) -> i32 {
@@ -186,6 +249,7 @@ impl Bot {
         if self.stop_flag.load(Ordering::Relaxed) {
             return (0, 0);
         }
+        self.count_node();
 
         let mut best_value = self.pesto.calculate_score(board);
         if best_value >= beta {
@@ -262,6 +326,7 @@ impl Bot {
         if depth == 0 {
             return self.quiescence(alpha, beta, board, move_gen_masks, hasher, ply);
         }
+        self.count_node();
 
         let mut tt_move: Option<Move> = None;
         if let Some(entry) = self.transposition_table.get(&board.zobrist) {
@@ -416,15 +481,21 @@ impl Bot {
         hasher: &ZobristHasher,
     ) -> Option<Move> {
         let legal_moves = board.get_legal_moves(move_gen_masks, hasher);
-        if legal_moves.is_empty() {
-            return None;
-        }
+        self.limits
+            .root_moves
+            .retain(|root_move| legal_moves.contains(root_move));
+        let fallback_move = *legal_moves.iter().find(|legal_move| {
+            self.limits.root_moves.is_empty() || self.limits.root_moves.contains(legal_move)
+        })?;
 
-        let fallback_move = *board.get_legal_moves(move_gen_masks, hasher).first()?;
-
-        if let Some(opening_move) = self.get_opening_move(board) {
-            println!("info string Playing a book move!");
-            return Some(opening_move);
+        let use_book = self.limits.root_moves.is_empty()
+            && self.limits.nodes.is_none()
+            && self.limits.mate.is_none();
+        if use_book {
+            if let Some(opening_move) = self.get_opening_move(board) {
+                println!("info string Playing a book move!");
+                return Some(opening_move);
+            }
         }
 
         let move_start = Instant::now();
@@ -443,10 +514,18 @@ impl Bot {
             thread::sleep(Duration::from_millis(5));
         });
 
-        let max_depth = self.depth_limit.unwrap_or(self.max_depth);
+        let max_depth = self
+            .limits
+            .depth
+            .or(self.limits.mate.map(|moves| moves.saturating_mul(2)))
+            .unwrap_or(self.max_depth);
         let mut results: Vec<Move> = Vec::with_capacity(max_depth as usize);
 
         let nodes_before = self.nodes_searched;
+        self.node_stop = self
+            .limits
+            .nodes
+            .map(|nodes| nodes_before.saturating_add(nodes));
 
         for depth in 1..=max_depth {
             let previous_best = results.last().copied();
@@ -461,19 +540,21 @@ impl Bot {
             let nodes = self.nodes_searched - nodes_before;
             let elapsed = move_start.elapsed();
             println!(
-                "info depth {} score {} nodes {} time {} nps {} pv {}",
+                "info depth {} score {} nodes {} time {} nps {} hashfull {} pv {}",
                 depth,
                 uci_score(best_score),
                 nodes,
                 elapsed.as_millis(),
                 nodes as u128 * 1_000_000 / elapsed.as_micros().max(1),
-                best_move.to_long_string()
+                self.hash_full(),
+                self.principal_variation(board, move_gen_masks, hasher, best_move, depth)
             );
 
             if is_mate {
                 self.stop_flag.store(true, Ordering::Relaxed);
                 time_thread.join().unwrap();
                 self.stop_flag.store(false, Ordering::Relaxed);
+                self.node_stop = None;
                 return Some(best_move);
             }
             results.push(best_move);
@@ -481,6 +562,7 @@ impl Bot {
         self.stop_flag.store(true, Ordering::Relaxed);
         time_thread.join().unwrap();
         self.stop_flag.store(false, Ordering::Relaxed);
+        self.node_stop = None;
         results
             .into_iter()
             .rfind(|the_move| the_move != &Move::new())
@@ -503,6 +585,9 @@ impl Bot {
         for new_move in board
             .get_legal_moves(move_gen_masks, hasher)
             .into_iter()
+            .filter(|the_move| {
+                self.limits.root_moves.is_empty() || self.limits.root_moves.contains(the_move)
+            })
             .sorted_by_key(|the_move| {
                 if previous_best == Some(*the_move) {
                     i32::MIN
@@ -515,7 +600,7 @@ impl Bot {
                 break;
             }
             let unmake_move_helper = board.make_move(&new_move, hasher);
-            let (opponent_score, nodes) = self.alpha_beta(
+            let (opponent_score, _) = self.alpha_beta(
                 board,
                 move_gen_masks,
                 hasher,
@@ -526,7 +611,6 @@ impl Bot {
                 1,
             );
             board.unmake_move(unmake_move_helper);
-            self.nodes_searched += nodes;
             let score = -opponent_score;
 
             if score == CHECKMATE_SCORE - 1 {
@@ -769,12 +853,15 @@ mod test_bot_evaluation {
         let mut bot = Bot::with_depth(4, TimeControl::max());
         bot.set_own_book(false);
 
-        bot.set_depth_limit(Some(1));
+        bot.set_limits(SearchLimits {
+            depth: Some(1),
+            ..Default::default()
+        });
         bot.get_best_move(&mut board, &move_gen_masks, &hasher);
         let limited_nodes = bot.nodes_searched();
 
         bot.reset();
-        bot.set_depth_limit(None);
+        bot.set_limits(SearchLimits::default());
         bot.get_best_move(&mut board, &move_gen_masks, &hasher);
 
         assert!(bot.nodes_searched() > limited_nodes);

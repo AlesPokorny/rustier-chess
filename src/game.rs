@@ -1,7 +1,8 @@
 use crate::board::Board;
-use crate::bots::bot::Bot;
+use crate::bots::bot::{Bot, SearchLimits};
 use crate::bots::time_control::TimeControl;
 use crate::moves::moves_utils::Move;
+use crate::types::piece::Pieces;
 use crate::{moves::move_mask_gen::MoveGenMasks, utils::zobrist::ZobristHasher};
 
 use std::io::stdin;
@@ -96,27 +97,32 @@ impl UCIGame {
         let mut winc = 0;
         let mut binc = 0;
         let mut move_time: Option<u32> = None;
-        let mut depth_limit = None;
+        let mut limits = SearchLimits::default();
         let mut moves_to_go = None;
 
-        for i in 0..args.len() {
-            match args[i] {
+        for (i, &arg) in args.iter().enumerate() {
+            let value = args.get(i + 1).copied();
+            match arg {
                 "infinite" => {
-                    depth_limit = Some(u8::MAX);
+                    limits.depth = Some(u8::MAX);
                     move_time = Some(u32::MAX);
                 }
-                "searchmoves" => (),
-                "ponder" => (),
-                "wtime" => wtime = args[i + 1].parse::<u32>().unwrap(),
-                "btime" => btime = args[i + 1].parse::<u32>().unwrap(),
-                "winc" => winc = args[i + 1].parse::<u32>().unwrap(),
-                "binc" => binc = args[i + 1].parse::<u32>().unwrap(),
-                "movestogo" => moves_to_go = args[i + 1].parse::<u32>().ok(),
-                "depth" => depth_limit = args[i + 1].parse::<u8>().ok(),
-                "nodes" => (),
-                "mate" => (),
-                "movetime" => move_time = Some(args[i + 1].parse::<u32>().unwrap()),
-                _ => continue,
+                "searchmoves" => {
+                    limits.root_moves = args[i + 1..]
+                        .iter()
+                        .map_while(|text| Move::parse(text))
+                        .collect();
+                }
+                "wtime" => wtime = parse_number(value).unwrap_or(wtime),
+                "btime" => btime = parse_number(value).unwrap_or(btime),
+                "winc" => winc = parse_number(value).unwrap_or(winc),
+                "binc" => binc = parse_number(value).unwrap_or(binc),
+                "movestogo" => moves_to_go = parse_number(value),
+                "depth" => limits.depth = parse_number(value).map(to_u8),
+                "nodes" => limits.nodes = value.and_then(|value| value.parse().ok()),
+                "mate" => limits.mate = parse_number(value).map(to_u8),
+                "movetime" => move_time = parse_number(value).or(move_time),
+                _ => (),
             }
         }
 
@@ -124,7 +130,7 @@ impl UCIGame {
             TimeControl::new(wtime, btime, winc, binc, move_time).with_moves_to_go(moves_to_go);
 
         self.bot.set_time_control(time_control);
-        self.bot.set_depth_limit(depth_limit);
+        self.bot.set_limits(limits);
 
         let best_move = self
             .bot
@@ -173,37 +179,62 @@ impl UCIGame {
         }
     }
 
-    fn uci_position(&mut self, mut args: Vec<&str>) {
-        let start_pos = args.remove(0);
+    fn uci_position(&mut self, args: Vec<&str>) {
+        let (setup, moves) = match args.iter().position(|&arg| arg == "moves") {
+            Some(i) => (&args[..i], &args[i + 1..]),
+            None => (&args[..], &[][..]),
+        };
 
-        if start_pos == "startpos" {
-            self.board = Board::new(&self.hasher)
-        } else if start_pos == "fen" {
-            let mut fen_string = args.remove(0).to_owned();
-            for _ in 0..5 {
-                fen_string.push(' ');
-                fen_string.push_str(args.remove(0));
-            }
-            self.board = match Board::from_fen(&fen_string, &self.hasher) {
-                Ok(board) => board,
-                Err(e) => panic!("{}", e),
-            };
-        } else {
-            panic!("unexpected position argument")
-        }
+        let board = match setup {
+            ["startpos"] => Some(Board::new(&self.hasher)),
+            ["fen", fields @ ..] => self.board_from_fen_fields(fields),
+            _ => None,
+        };
+        let Some(board) = board else {
+            println!("info string invalid position");
+            return;
+        };
+        self.board = board;
 
-        if !args.is_empty() && args.remove(0) == "moves" {
-            for move_str in args {
-                let move_to_make = Move::from_long_str(move_str);
+        for &text in moves {
+            let applied = Move::parse(text).is_some_and(|the_move| {
                 self.board
-                    .check_and_make_move(&move_to_make, &self.move_gen_masks, &self.hasher)
+                    .check_and_make_move(&the_move, &self.move_gen_masks, &self.hasher)
+            });
+            if !applied {
+                println!("info string illegal move {text}");
+                break;
             }
         }
+    }
+
+    fn board_from_fen_fields(&self, fields: &[&str]) -> Option<Board> {
+        if !(4..=6).contains(&fields.len()) {
+            return None;
+        }
+        let mut fields = fields.to_vec();
+        fields.extend(&["0", "1"][fields.len() - 4..]);
+
+        let board = Board::from_fen(&fields.join(" "), &self.hasher).ok()?;
+        board
+            .pieces
+            .iter()
+            .all(|pieces| pieces[Pieces::KING].get_ones().count() == 1)
+            .then_some(board)
     }
 
     fn uci_is_ready(&self) {
         println!("readyok");
     }
+}
+
+fn parse_number(value: Option<&str>) -> Option<u32> {
+    let number = value?.parse::<i64>().ok()?;
+    Some(number.clamp(0, u32::MAX as i64) as u32)
+}
+
+fn to_u8(number: u32) -> u8 {
+    number.min(u8::MAX as u32) as u8
 }
 
 impl Default for UCIGame {

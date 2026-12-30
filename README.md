@@ -12,7 +12,8 @@
    - [ ] King Safety
  - [ ] UCI (https://www.wbec-ridderkerk.nl/html/UCIProtocol.html)
    - [X] ish
-   - [ ] properly
+   - [X] properly
+   - [ ] pondering
  - [X] Opening tables
  - [ ] Syzygy endgame tables
  - [X] Repetition draw

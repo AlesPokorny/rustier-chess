@@ -6,7 +6,6 @@ use crate::{
 use std::{
     fmt::{self, Display},
     hash::{Hash, Hasher},
-    str::FromStr,
 };
 
 #[derive(Clone, Copy)]
@@ -80,23 +79,29 @@ impl Move {
     pub fn get_promotion_piece(&self) -> usize {
         ((self.0 & 0x3000) >> 12) as usize
     }
-    pub fn from_long_str(input: &str) -> Self {
-        let origin = Square::from_str(&input[0..=1]).unwrap();
-        let destination = Square::from_str(&input[2..=3]).unwrap();
+    pub fn parse(input: &str) -> Option<Self> {
+        if !input.is_ascii() || !(4..=5).contains(&input.len()) {
+            return None;
+        }
+        let origin = Square::parse(&input[0..2])?;
+        let destination = Square::parse(&input[2..4])?;
 
         let mut output = Move::from_origin_and_destination(&destination, &origin);
 
-        if let Some(promotion_piece) = input.chars().nth(4) {
-            output.set_promotion(match promotion_piece {
-                'q' => Pieces::QUEEN,
-                'n' => Pieces::KNIGHT,
-                'r' => Pieces::ROOK,
-                'b' => Pieces::BISHOP,
-                _ => panic!("Unexpected promotion piece {}", promotion_piece),
-            });
+        match input.as_bytes().get(4) {
+            None => {}
+            Some(b'q') => output.set_promotion(Pieces::QUEEN),
+            Some(b'n') => output.set_promotion(Pieces::KNIGHT),
+            Some(b'r') => output.set_promotion(Pieces::ROOK),
+            Some(b'b') => output.set_promotion(Pieces::BISHOP),
+            Some(_) => return None,
         }
 
-        output
+        Some(output)
+    }
+
+    pub fn from_long_str(input: &str) -> Self {
+        Self::parse(input).expect("invalid move")
     }
 
     pub fn to_long_string(self) -> String {
@@ -209,7 +214,7 @@ mod test_moves_utils {
     use crate::utils::zobrist::ZobristHasher;
 
     fn square(name: &str) -> Square {
-        Square::from_str(name).unwrap()
+        Square::parse(name).unwrap()
     }
 
     fn convert(fen: &str, origin: &str, destination: &str, promotion: u16) -> Move {
