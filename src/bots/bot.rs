@@ -358,8 +358,10 @@ impl Bot {
             match self.mvv_lva_score(board, the_move) {
                 0 if *the_move == killer_1 => -2 * HISTORY_MAX,
                 0 if *the_move == killer_2 => -2 * HISTORY_MAX + 1,
-                0 => -self.history[board.state.turn][the_move.get_origin().as_usize()]
-                    [the_move.get_destination().as_usize()],
+                0 => {
+                    -self.history[board.state.turn][the_move.get_origin().as_usize()]
+                        [the_move.get_destination().as_usize()]
+                }
                 score => -3 * HISTORY_MAX - score,
             }
         });
@@ -423,8 +425,8 @@ impl Bot {
                     slot[0] = *new_move;
                 }
                 if is_quiet {
-                    let entry = &mut self.history[board.state.turn][new_move.get_origin().as_usize()]
-                        [new_move.get_destination().as_usize()];
+                    let entry = &mut self.history[board.state.turn]
+                        [new_move.get_origin().as_usize()][new_move.get_destination().as_usize()];
                     *entry += depth as i32 * depth as i32;
 
                     if *entry >= HISTORY_MAX {
