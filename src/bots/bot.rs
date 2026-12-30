@@ -234,6 +234,7 @@ impl Bot {
                     .map_or(0, |attacker| self.piece_values[attacker.piece]);
                 self.piece_values[victim.piece] * 10 - attacker_value
             }
+            None if the_move.is_en_passant_capture(board) => self.piece_values[Pieces::PAWN] * 9,
             None => 0,
         }
     }
@@ -287,8 +288,7 @@ impl Bot {
             moves_to_search = moves_to_search
                 .into_iter()
                 .filter(|legal_move| {
-                    board.colors[board.state.opponent].read_square(&legal_move.get_destination())
-                        || legal_move.is_en_passant_capture(board)
+                    legal_move.is_capture(board)
                         || (legal_move.special_move() == 1
                             && legal_move.get_promotion_piece() == Pieces::QUEEN)
                 })
@@ -331,7 +331,11 @@ impl Bot {
         allow_null: bool,
         ply: i32,
     ) -> (i32, u64) {
-        if board.check_repeat_draw() {
+        if board.is_repeated(2) {
+            return (0, 1);
+        }
+
+        if board.is_insufficient_material() {
             return (0, 1);
         }
 
@@ -427,11 +431,8 @@ impl Bot {
                 && depth >= 3
                 && !is_check
                 && new_move.special_move() == 0
-                && board
-                    .get_piece_on_square(&new_move.get_destination())
-                    .is_none()
-                && ![killer_1, killer_2].contains(new_move)
-                && !new_move.is_en_passant_capture(board);
+                && !new_move.is_capture(board)
+                && ![killer_1, killer_2].contains(new_move);
 
             let unmake_move_helper = board.make_move(new_move, hasher);
             let mut needs_full_search = true;
@@ -477,7 +478,7 @@ impl Bot {
             }
 
             if score >= beta {
-                let is_quiet = !board.all_pieces.read_square(&new_move.get_destination());
+                let is_quiet = !new_move.is_capture(board) && new_move.special_move() != 1;
                 let slot = &mut self.killers[ply as usize];
                 if is_quiet && slot[0] != *new_move {
                     slot[1] = slot[0];

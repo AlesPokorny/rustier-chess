@@ -38,18 +38,25 @@ impl Board {
         .unwrap()
     }
 
-    pub fn check_repeat_draw(&self) -> bool {
-        let pos_history_len = self.position_history.len();
-        if self.state.half_moves < 6 {
+    pub fn is_repeated(&self, times: usize) -> bool {
+        let half_moves = self.state.half_moves as usize;
+        if half_moves < 4 * (times - 1) {
             return false;
         }
-        let window_start = pos_history_len.saturating_sub(self.state.half_moves as usize + 1);
-        self.position_history[window_start..pos_history_len]
+        let window_start = self
+            .position_history
+            .len()
+            .saturating_sub(self.state.half_moves as usize + 1);
+        self.position_history[window_start..]
             .iter()
             .filter(|history| history == &&self.zobrist)
             .take(3)
             .count()
             == 3
+    }
+
+    pub fn check_repeat_draw(&self) -> bool {
+        self.is_repeated(3)
     }
 
     pub fn clear_piece(&mut self, square: &Square, piece: usize, color: usize) {
@@ -76,6 +83,27 @@ impl Board {
     pub fn is_check(&self, move_gen_masks: &MoveGenMasks) -> bool {
         let king_square = self.pieces[self.state.turn][Pieces::KING].get_one();
         is_square_in_check(&king_square, self, move_gen_masks)
+    }
+
+    pub fn is_insufficient_material(&self) -> bool {
+        const DARK_SQUARES: u64 = 0xAA55_AA55_AA55_AA55;
+        let [white, black] = &self.pieces;
+
+        let mating_material = white[Pieces::PAWN]
+            | white[Pieces::ROOK]
+            | white[Pieces::QUEEN]
+            | black[Pieces::PAWN]
+            | black[Pieces::ROOK]
+            | black[Pieces::QUEEN];
+        if !mating_material.is_empty() {
+            return false;
+        }
+
+        let knights = (white[Pieces::KNIGHT] | black[Pieces::KNIGHT]).0;
+        let bishops = (white[Pieces::BISHOP] | black[Pieces::BISHOP]).0;
+
+        (knights | bishops).count_ones() <= 1
+            || (knights == 0 && (bishops & DARK_SQUARES == 0 || bishops & !DARK_SQUARES == 0))
     }
 
     pub fn get_legal_moves(
