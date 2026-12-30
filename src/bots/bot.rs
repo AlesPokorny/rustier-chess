@@ -25,6 +25,7 @@ const MIN_VALUE: i32 = -1_000_000;
 const MAX_VALUE: i32 = 1_000_000;
 const CHECKMATE_SCORE: i32 = 990_000;
 const MATE_THRESHOLD: i32 = CHECKMATE_SCORE - 1_000;
+const HISTORY_MAX: i32 = 1_000_000;
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Bound {
@@ -87,7 +88,7 @@ pub struct SearchLimits {
 }
 
 pub struct Bot {
-    evaluation_cache: HashMap<ZobristHash, i32, ZobristBuildHasher>,
+    history: [[[i32; 64]; 64]; 2],
     transposition_table: HashMap<ZobristHash, TranspositionEntry, ZobristBuildHasher>,
     piece_values: [i32; 6],
     max_depth: u8,
@@ -111,10 +112,7 @@ impl Bot {
             piece_values[piece] = value;
         }
         Self {
-            evaluation_cache: HashMap::with_capacity_and_hasher(
-                1000,
-                ZobristBuildHasher::default(),
-            ),
+            history: [[[0; 64]; 64]; 2],
             transposition_table: HashMap::with_capacity_and_hasher(
                 1000,
                 ZobristBuildHasher::default(),
@@ -139,11 +137,10 @@ impl Bot {
         self.nodes_searched
     }
 
-    /// Forgets everything learned from earlier searches
     pub fn reset(&mut self) {
-        self.evaluation_cache.clear();
         self.transposition_table.clear();
         self.nodes_searched = 0;
+        self.history = [[[0; 64]; 64]; 2];
     }
 
     pub fn set_limits(&mut self, limits: SearchLimits) {
@@ -359,9 +356,11 @@ impl Bot {
                 return i32::MIN;
             }
             match self.mvv_lva_score(board, the_move) {
-                0 if *the_move == killer_1 => -2,
-                0 if *the_move == killer_2 => -1,
-                score => -score,
+                0 if *the_move == killer_1 => -2 * HISTORY_MAX,
+                0 if *the_move == killer_2 => -2 * HISTORY_MAX + 1,
+                0 => -self.history[board.state.turn][the_move.get_origin().as_usize()]
+                    [the_move.get_destination().as_usize()],
+                score => -3 * HISTORY_MAX - score,
             }
         });
 
@@ -422,6 +421,17 @@ impl Bot {
                 if is_quiet && slot[0] != *new_move {
                     slot[1] = slot[0];
                     slot[0] = *new_move;
+                }
+                if is_quiet {
+                    let entry = &mut self.history[board.state.turn][new_move.get_origin().as_usize()]
+                        [new_move.get_destination().as_usize()];
+                    *entry += depth as i32 * depth as i32;
+
+                    if *entry >= HISTORY_MAX {
+                        for value in self.history.as_flattened_mut().as_flattened_mut() {
+                            *value /= 2;
+                        }
+                    }
                 }
                 best_move = *new_move;
                 self.store(
