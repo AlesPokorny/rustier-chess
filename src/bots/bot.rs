@@ -248,6 +248,9 @@ impl Bot {
         hasher: &ZobristHasher,
         ply: i32,
     ) -> (i32, u64) {
+        if board.is_insufficient_material() {
+            return (0, 1);
+        }
         if self.stop_flag.load(Ordering::Relaxed) {
             return (0, 0);
         }

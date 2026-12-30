@@ -50,9 +50,9 @@ impl Board {
         self.position_history[window_start..]
             .iter()
             .filter(|history| history == &&self.zobrist)
-            .take(3)
+            .take(times)
             .count()
-            == 3
+            == times
     }
 
     pub fn check_repeat_draw(&self) -> bool {
