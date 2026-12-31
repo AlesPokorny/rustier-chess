@@ -845,4 +845,37 @@ mod test_board {
             );
         }
     }
+
+    fn is_insufficient(fen: &str) -> bool {
+        Board::from_fen(fen, &ZobristHasher::load())
+            .unwrap()
+            .is_insufficient_material()
+    }
+
+    #[test]
+    fn material_that_cannot_mate_is_insufficient() {
+        for fen in [
+            "4k3/8/8/8/8/8/8/4K3 w - - 0 1",
+            "4k3/8/8/8/8/8/8/1N2K3 w - - 0 1",
+            "4kb2/8/8/8/8/8/8/4K3 w - - 0 1",
+            "4kb2/8/8/8/8/8/8/2B1K3 w - - 0 1",
+        ] {
+            assert!(is_insufficient(fen), "{fen}");
+        }
+    }
+
+    #[test]
+    fn material_that_can_mate_is_sufficient() {
+        for fen in [
+            "2b1k3/8/8/8/8/8/8/2B1K3 w - - 0 1",
+            "4k3/8/8/8/8/8/8/1N2K1N1 w - - 0 1",
+            "1n2k3/8/8/8/8/8/8/1N2K3 w - - 0 1",
+            "4k3/8/8/8/8/8/8/1NB1K3 w - - 0 1",
+            "4k3/8/8/8/8/8/4P3/4K3 w - - 0 1",
+            "4k3/8/8/8/8/8/8/R3K3 w - - 0 1",
+            "3qk3/8/8/8/8/8/8/4K3 w - - 0 1",
+        ] {
+            assert!(!is_insufficient(fen), "{fen}");
+        }
+    }
 }

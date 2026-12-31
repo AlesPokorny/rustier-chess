@@ -75,3 +75,60 @@ impl Pawns {
         Score::new(mg_score, eg_score)
     }
 }
+
+#[cfg(test)]
+mod test_pawns {
+    use super::*;
+    use crate::utils::zobrist::ZobristHasher;
+
+    fn assert_passed_score(fen: &str, mg: i32, eg: i32) {
+        let board = Board::from_fen(fen, &ZobristHasher::load()).unwrap();
+        let pawns = Pawns::default();
+
+        assert_eq!(
+            pawns.calculate_score(&board).total_score(24),
+            mg,
+            "mg of {fen}"
+        );
+        assert_eq!(
+            pawns.calculate_score(&board).total_score(0),
+            eg,
+            "eg of {fen}"
+        );
+    }
+
+    #[test]
+    fn free_pawn_gets_the_bonus_of_its_relative_rank() {
+        let (mg, eg) = (PASSED_PAWN_MG[4], PASSED_PAWN_EG[4]);
+
+        assert_passed_score("4k3/8/8/4P3/8/8/8/4K3 w - - 0 1", mg, eg);
+        assert_passed_score("4k3/8/8/8/4p3/8/8/4K3 b - - 0 1", mg, eg);
+        assert_passed_score("4k3/8/8/8/4p3/8/8/4K3 w - - 0 1", -mg, -eg);
+    }
+
+    #[test]
+    fn enemy_pawn_ahead_stops_a_pawn_from_being_passed() {
+        assert_passed_score("4k3/4p3/8/4P3/8/8/8/4K3 w - - 0 1", 0, 0);
+        assert_passed_score("4k3/3p4/8/4P3/8/8/8/4K3 w - - 0 1", 0, 0);
+        assert_passed_score("4k3/5p2/8/4P3/8/8/8/4K3 w - - 0 1", 0, 0);
+    }
+
+    #[test]
+    fn enemy_pawn_beside_or_far_away_does_not_stop_a_passed_pawn() {
+        assert_passed_score(
+            "4k3/8/8/3pP3/8/8/8/4K3 w - - 0 1",
+            PASSED_PAWN_MG[4] - PASSED_PAWN_MG[3],
+            PASSED_PAWN_EG[4] - PASSED_PAWN_EG[3],
+        );
+        assert_passed_score(
+            "4k3/6p1/8/4P3/8/8/8/4K3 w - - 0 1",
+            PASSED_PAWN_MG[4] - PASSED_PAWN_MG[1],
+            PASSED_PAWN_EG[4] - PASSED_PAWN_EG[1],
+        );
+        assert_passed_score(
+            "4k3/8/7p/P7/8/8/8/4K3 w - - 0 1",
+            PASSED_PAWN_MG[4] - PASSED_PAWN_MG[2],
+            PASSED_PAWN_EG[4] - PASSED_PAWN_EG[2],
+        );
+    }
+}

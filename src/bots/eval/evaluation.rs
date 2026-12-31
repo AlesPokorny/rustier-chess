@@ -56,3 +56,76 @@ impl Default for Evaluation {
         }
     }
 }
+
+#[cfg(test)]
+mod test_evaluation {
+    use super::*;
+    use crate::utils::zobrist::ZobristHasher;
+
+    fn swap_colors(text: &str) -> String {
+        text.chars()
+            .map(|c| {
+                if c.is_ascii_uppercase() {
+                    c.to_ascii_lowercase()
+                } else {
+                    c.to_ascii_uppercase()
+                }
+            })
+            .collect()
+    }
+
+    fn mirror(fen: &str) -> String {
+        let parts: Vec<&str> = fen.split(' ').collect();
+        let ranks: Vec<String> = parts[0].split('/').rev().map(swap_colors).collect();
+        let turn = if parts[1] == "w" { "b" } else { "w" };
+        let castling = swap_colors(parts[2]);
+        let en_passant = parts[3]
+            .replace('3', "x")
+            .replace('6', "3")
+            .replace('x', "6");
+
+        format!(
+            "{} {turn} {castling} {en_passant} {} {}",
+            ranks.join("/"),
+            parts[4],
+            parts[5]
+        )
+    }
+
+    fn evaluate(fen: &str) -> i32 {
+        let board = Board::from_fen(fen, &ZobristHasher::load()).unwrap();
+        Evaluation::default().calculate_score(&board)
+    }
+
+    #[test]
+    fn mirrored_positions_score_the_same_for_the_side_to_move() {
+        let fens = [
+            "r3k2r/p1ppqpb1/bn2pnp1/3PN3/1p2P3/2N2Q1p/PPPBBPPP/R3K2R w KQkq - 0 1",
+            "8/2p5/3p4/KP5r/1R3p1k/8/4P1P1/8 w - - 0 1",
+            "r4rk1/1pp1qppp/p1np1n2/2b1p1B1/2B1P1b1/P1NP1N2/1PP1QPPP/R4RK1 w - - 0 10",
+            "4k3/1P6/8/3pP3/6p1/8/P6P/4K3 w - d6 0 1",
+        ];
+
+        for fen in fens {
+            assert_eq!(evaluate(fen), evaluate(&mirror(fen)), "asymmetry in {fen}");
+        }
+    }
+
+    #[test]
+    fn starting_position_is_balanced() {
+        assert_eq!(
+            evaluate("rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1"),
+            0
+        );
+    }
+
+    #[test]
+    fn score_is_tapered_by_game_phase() {
+        let score = Score::new(100, 40);
+
+        assert_eq!(score.total_score(24), 100);
+        assert_eq!(score.total_score(12), 70);
+        assert_eq!(score.total_score(0), 40);
+        assert_eq!(score.total_score(30), 100);
+    }
+}

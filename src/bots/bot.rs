@@ -981,4 +981,15 @@ mod test_bot_evaluation {
 
         assert_ne!(best_move.to_long_string(), "f3e4");
     }
+
+    #[test]
+    fn hundredth_half_move_is_a_draw() {
+        assert_eq!(search_score("7k/8/8/8/8/8/8/KQ6 w - - 99 80", 3), 0);
+    }
+
+    #[test]
+    fn mate_on_the_hundredth_half_move_still_counts() {
+        let score = search_score("k7/5R2/6Q1/8/8/8/8/5K2 w - - 99 80", 3);
+        assert_eq!(score, CHECKMATE_SCORE - 1);
+    }
 }
