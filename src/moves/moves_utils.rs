@@ -1,6 +1,11 @@
 use crate::{
     board::Board,
-    types::{bitboard::BitBoard, piece::Pieces, square::Square, state::Castling},
+    types::{
+        bitboard::BitBoard,
+        piece::{Color, Pieces},
+        square::Square,
+        state::Castling,
+    },
     utils::zobrist::ZobristHash,
 };
 use std::{
@@ -183,6 +188,22 @@ impl Move {
     pub fn is_capture(&self, board: &Board) -> bool {
         board.colors[board.state.opponent].read_square(&self.get_destination())
             || self.is_en_passant_capture(board)
+    }
+
+    pub fn is_advanced_pawn_push(&self, board: &Board) -> bool {
+        let is_pawn_push =
+            board.pieces[board.state.turn][Pieces::PAWN].read_square(&self.get_origin());
+        if !is_pawn_push {
+            return false;
+        }
+        let destination_rank = self.get_destination().get_rank();
+        let relative_rank = if board.state.turn == Color::WHITE {
+            destination_rank
+        } else {
+            7 - destination_rank
+        };
+
+        relative_rank >= 5
     }
 }
 

@@ -440,7 +440,8 @@ impl Bot {
                 && !is_check
                 && new_move.special_move() == 0
                 && !new_move.is_capture(board)
-                && ![killer_1, killer_2].contains(new_move);
+                && ![killer_1, killer_2].contains(new_move)
+                && !new_move.is_advanced_pawn_push(board);
 
             let unmake_move_helper = board.make_move(new_move, hasher);
             let mut needs_full_search = true;
