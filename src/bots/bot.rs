@@ -353,6 +353,11 @@ impl Bot {
         if self.stop_flag.load(Ordering::Relaxed) {
             return (0, 0);
         }
+        let depth = if is_check && ply < 128 {
+            depth.saturating_add(1)
+        } else {
+            depth
+        };
         if depth == 0 {
             return self.quiescence(alpha, beta, board, move_gen_masks, hasher, ply);
         }
@@ -956,5 +961,24 @@ mod test_bot_evaluation {
         assert!(best_move.is_some());
         assert!(bot.transposition_table.is_empty());
         assert!(!bot.stop_flag.load(Ordering::Relaxed));
+    }
+
+    #[test]
+    fn avoids_walking_into_a_mate_in_five() {
+        let move_gen_masks = MoveGenMasks::load();
+        let hasher = ZobristHasher::load();
+        let mut board = Board::from_fen(
+            "r3r1k1/pp1q1p1p/2pb1np1/P2p4/3Pn3/2NBPP2/1PQB1P1P/4RRK1 w - - 1 17",
+            &hasher,
+        )
+        .unwrap();
+        let mut bot = Bot::with_depth(10, TimeControl::max());
+        bot.set_own_book(false);
+
+        let best_move = bot
+            .get_best_move(&mut board, &move_gen_masks, &hasher)
+            .unwrap();
+
+        assert_ne!(best_move.to_long_string(), "f3e4");
     }
 }
