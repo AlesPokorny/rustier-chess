@@ -4,12 +4,10 @@ use crate::moves::move_mask_gen::MoveGenMasks;
 use crate::moves::moves_utils::Move;
 use crate::types::{bitboard::BitBoard, piece::Color, piece::Pieces, square::Square};
 
-const CASTLING_WHITE_LONG_CHECKING: BitBoard = BitBoard(0x1C);
-const CASTLING_WHITE_LONG_BLOCKING: BitBoard = BitBoard(0xE);
-const CASTLING_WHITE_SHORT: BitBoard = BitBoard(0x60);
-const CASTLING_BLACK_LONG_CHECKING: BitBoard = BitBoard(0x1C00000000000000);
-const CASTLING_BLACK_LONG_BLOCKING: BitBoard = BitBoard(0xE00000000000000);
-const CASTLING_BLACK_SHORT: BitBoard = BitBoard(0x6000000000000000);
+const CASTLING_SHORT_EMPTY: BitBoard = BitBoard(0x60);
+const CASTLING_SHORT_SAFE: BitBoard = BitBoard(0x70);
+const CASTLING_LONG_EMPTY: BitBoard = BitBoard(0x0E);
+const CASTLING_LONG_SAFE: BitBoard = BitBoard(0x1C);
 const PROMOTION_PIECES: [usize; 4] = [Pieces::QUEEN, Pieces::KNIGHT, Pieces::ROOK, Pieces::BISHOP];
 const ROOK_DIRECTIONS: [(i8, i8); 4] = [(1, 0), (-1, 0), (0, 1), (0, -1)];
 const BISHOP_DIRECTIONS: [(i8, i8); 4] = [(1, 1), (1, -1), (-1, 1), (-1, -1)];
@@ -30,32 +28,15 @@ pub fn get_king_danger_squares(board: &Board, move_gen_masks: &MoveGenMasks) -> 
     }
 
     for square in (opponent[Pieces::ROOK] | opponent[Pieces::QUEEN]).get_ones() {
-        let magic = &ROOK_MAGICS[square.as_usize()];
-        danger |= move_gen_masks.rook_moves[square.as_usize()][magic.get_index(occupancy)];
+        danger |= rook_attacks(&square, occupancy, move_gen_masks);
     }
 
     for square in (opponent[Pieces::BISHOP] | opponent[Pieces::QUEEN]).get_ones() {
-        let magic = &BISHOP_MAGICS[square.as_usize()];
-        danger |= move_gen_masks.bishop_moves[square.as_usize()][magic.get_index(occupancy)];
+        danger |= bishop_attacks(&square, occupancy, move_gen_masks);
     }
 
-    let pawn_direction: i8 = if board.state.opponent == Color::WHITE {
-        1
-    } else {
-        -1
-    };
     for square in opponent[Pieces::PAWN].get_ones() {
-        for offset in [7_i8, 9] {
-            let new_bit = square.as_u8() as i8 + pawn_direction * offset;
-            if !(0..64).contains(&new_bit) {
-                continue;
-            }
-            let attacked_square = Square::new(new_bit as u8);
-            if (square.get_rank() as i8 - attacked_square.get_rank() as i8).abs() != 1 {
-                continue;
-            }
-            danger.set_one(&attacked_square);
-        }
+        danger |= move_gen_masks.pawn_attacks[board.state.opponent][square.as_usize()];
     }
 
     danger
@@ -82,57 +63,18 @@ pub fn get_check_info(board: &Board, move_gen_masks: &MoveGenMasks) -> (u8, BitB
     let king_square = board.pieces[board.state.turn][Pieces::KING].get_one();
     let opponent = board.pieces[board.state.opponent];
 
-    let mut checkers = 0_u8;
-    let mut check_mask = BitBoard::zeros();
-
-    for square in
-        (move_gen_masks.knight_moves[king_square.as_usize()] & opponent[Pieces::KNIGHT]).get_ones()
-    {
-        checkers += 1;
-        check_mask.set_one(&square);
+    let attackers = get_attackers(&king_square, board, move_gen_masks);
+    if attackers.is_empty() {
+        return (0, BitBoard::new(u64::MAX));
     }
 
-    let pawn_direction: i8 = if board.state.turn == Color::WHITE {
-        1
-    } else {
-        -1
-    };
-    for offset in [7_i8, 9] {
-        let new_bit = king_square.as_u8() as i8 + pawn_direction * offset;
-        if !(0..64).contains(&new_bit) {
-            continue;
-        }
-        let attacking_square = Square::new(new_bit as u8);
-        if (king_square.get_rank() as i8 - attacking_square.get_rank() as i8).abs() != 1 {
-            continue;
-        }
-        if opponent[Pieces::PAWN].read_square(&attacking_square) {
-            checkers += 1;
-            check_mask.set_one(&attacking_square);
-        }
-    }
-
-    let rook_checkers = get_rook_move_mask(&king_square, board, move_gen_masks)
-        & (opponent[Pieces::ROOK] | opponent[Pieces::QUEEN]);
-    for checker_square in rook_checkers.get_ones() {
-        checkers += 1;
+    let sliders = opponent[Pieces::ROOK] | opponent[Pieces::BISHOP] | opponent[Pieces::QUEEN];
+    let mut check_mask = attackers;
+    for checker_square in (attackers & sliders).get_ones() {
         check_mask |= get_squares_between(&king_square, &checker_square);
-        check_mask.set_one(&checker_square);
     }
 
-    let bishop_checkers = get_bishop_move_mask(&king_square, board, move_gen_masks)
-        & (opponent[Pieces::BISHOP] | opponent[Pieces::QUEEN]);
-    for checker_square in bishop_checkers.get_ones() {
-        checkers += 1;
-        check_mask |= get_squares_between(&king_square, &checker_square);
-        check_mask.set_one(&checker_square);
-    }
-
-    if checkers == 0 {
-        check_mask = BitBoard::new(u64::MAX);
-    }
-
-    (checkers, check_mask)
+    (attackers.count_ones() as u8, check_mask)
 }
 
 pub fn get_pin_masks(board: &Board) -> [BitBoard; 64] {
@@ -265,10 +207,18 @@ fn get_king_moves(
     get_castling_moves(square, board, move_gen_masks, moves);
 }
 
-fn get_rook_move_mask(square: &Square, board: &Board, move_gen_masks: &MoveGenMasks) -> BitBoard {
+fn rook_attacks(square: &Square, occupancy: BitBoard, move_gen_masks: &MoveGenMasks) -> BitBoard {
     let magic = &ROOK_MAGICS[square.as_usize()];
-    let index = magic.get_index(board.all_pieces);
-    move_gen_masks.rook_moves[square.as_usize()][index] & !board.colors[board.state.turn]
+    move_gen_masks.rook_moves[square.as_usize()][magic.get_index(occupancy)]
+}
+
+fn bishop_attacks(square: &Square, occupancy: BitBoard, move_gen_masks: &MoveGenMasks) -> BitBoard {
+    let magic = &BISHOP_MAGICS[square.as_usize()];
+    move_gen_masks.bishop_moves[square.as_usize()][magic.get_index(occupancy)]
+}
+
+fn get_rook_move_mask(square: &Square, board: &Board, move_gen_masks: &MoveGenMasks) -> BitBoard {
+    rook_attacks(square, board.all_pieces, move_gen_masks) & !board.colors[board.state.turn]
 }
 
 fn get_slidy_boii_moves(
@@ -295,9 +245,7 @@ fn get_slidy_boii_moves(
 }
 
 fn get_bishop_move_mask(square: &Square, board: &Board, move_gen_masks: &MoveGenMasks) -> BitBoard {
-    let magic = &BISHOP_MAGICS[square.as_usize()];
-    let index = magic.get_index(board.all_pieces);
-    move_gen_masks.bishop_moves[square.as_usize()][index] & !board.colors[board.state.turn]
+    bishop_attacks(square, board.all_pieces, move_gen_masks) & !board.colors[board.state.turn]
 }
 
 fn get_castling_moves(
@@ -307,99 +255,46 @@ fn get_castling_moves(
     moves: &mut Vec<Move>,
 ) {
     let (can_short, can_long) = board.state.castling.can_castle(board.state.turn);
-    if can_short {
-        let mask = if board.state.turn == Color::WHITE {
-            CASTLING_WHITE_SHORT
-        } else {
-            CASTLING_BLACK_SHORT
-        };
-        if (mask & board.all_pieces).is_empty()
-            & mask
-                .get_ones()
-                .all(|square_to_check| !is_square_in_check(&square_to_check, board, move_gen_masks))
-            & !is_square_in_check(square, board, move_gen_masks)
-        {
-            let (origin, destination) = if board.state.turn == Color::WHITE {
-                (Square::new(4), Square::new(6))
-            } else {
-                (Square::new(60), Square::new(62))
-            };
-            let mut castling_move = Move::from_origin_and_destination(&destination, &origin);
-            castling_move.set_castling();
-            moves.push(castling_move);
-        }
-    }
+    let back_rank = if board.state.turn == Color::WHITE {
+        0
+    } else {
+        7
+    };
 
-    if can_long {
-        let (checking_mask, blocking_mask) = if board.state.turn == Color::WHITE {
-            (CASTLING_WHITE_LONG_CHECKING, CASTLING_WHITE_LONG_BLOCKING)
-        } else {
-            (CASTLING_BLACK_LONG_CHECKING, CASTLING_BLACK_LONG_BLOCKING)
-        };
-
-        if (blocking_mask & board.all_pieces).is_empty()
-            & checking_mask
+    for (allowed, empty, safe, destination_file) in [
+        (can_short, CASTLING_SHORT_EMPTY, CASTLING_SHORT_SAFE, 6),
+        (can_long, CASTLING_LONG_EMPTY, CASTLING_LONG_SAFE, 2),
+    ] {
+        if allowed
+            && (empty.shift_up(back_rank) & board.all_pieces).is_empty()
+            && safe
+                .shift_up(back_rank)
                 .get_ones()
-                .all(|square_to_check| !is_square_in_check(&square_to_check, board, move_gen_masks))
+                .all(|passed| !is_square_attacked(&passed, board, move_gen_masks))
         {
-            let (origin, destination) = if board.state.turn == Color::WHITE {
-                (Square::new(4), Square::new(2))
-            } else {
-                (Square::new(60), Square::new(58))
-            };
-            let mut castling_move = Move::from_origin_and_destination(&destination, &origin);
+            let destination = Square::new(back_rank * 8 + destination_file);
+            let mut castling_move = Move::from_origin_and_destination(&destination, square);
             castling_move.set_castling();
             moves.push(castling_move);
         }
     }
 }
 
-pub fn is_square_in_check(square: &Square, board: &Board, move_gen_masks: &MoveGenMasks) -> bool {
-    let square_usize = square.as_usize();
-    let opponent_pieces = board.pieces[board.state.opponent];
+fn get_attackers(square: &Square, board: &Board, move_gen_masks: &MoveGenMasks) -> BitBoard {
+    let index = square.as_usize();
+    let opponent = board.pieces[board.state.opponent];
+    let rooks = opponent[Pieces::ROOK] | opponent[Pieces::QUEEN];
+    let bishops = opponent[Pieces::BISHOP] | opponent[Pieces::QUEEN];
 
-    if !(move_gen_masks.knight_moves[square_usize] & opponent_pieces[Pieces::KNIGHT]).is_empty() {
-        return true;
-    }
+    (move_gen_masks.knight_moves[index] & opponent[Pieces::KNIGHT])
+        | (move_gen_masks.king_moves[index] & opponent[Pieces::KING])
+        | (move_gen_masks.pawn_attacks[board.state.turn][index] & opponent[Pieces::PAWN])
+        | (rook_attacks(square, board.all_pieces, move_gen_masks) & rooks)
+        | (bishop_attacks(square, board.all_pieces, move_gen_masks) & bishops)
+}
 
-    if !(move_gen_masks.king_moves[square_usize] & opponent_pieces[Pieces::KING]).is_empty() {
-        return true;
-    }
-
-    let rook_move_mask = get_rook_move_mask(square, board, move_gen_masks);
-    if !(rook_move_mask & (opponent_pieces[Pieces::ROOK] | opponent_pieces[Pieces::QUEEN]))
-        .is_empty()
-    {
-        return true;
-    }
-
-    let bishop_move_mask = get_bishop_move_mask(square, board, move_gen_masks);
-    if !(bishop_move_mask & (opponent_pieces[Pieces::BISHOP] | opponent_pieces[Pieces::QUEEN]))
-        .is_empty()
-    {
-        return true;
-    }
-
-    let pawn_direction = if board.state.turn == Color::WHITE {
-        1_i8
-    } else {
-        -1
-    };
-    for offset in [7, 9] {
-        let new_bit = square.as_u8() as i8 + pawn_direction * offset;
-        if !(0..64).contains(&new_bit) {
-            continue;
-        }
-        let attacking_square = Square::new(new_bit as u8);
-        if (square.get_rank() as i8 - attacking_square.get_rank() as i8).abs() != 1 {
-            continue;
-        }
-        if opponent_pieces[Pieces::PAWN].read_square(&attacking_square) {
-            return true;
-        }
-    }
-
-    false
+pub fn is_square_attacked(square: &Square, board: &Board, move_gen_masks: &MoveGenMasks) -> bool {
+    !get_attackers(square, board, move_gen_masks).is_empty()
 }
 
 pub fn get_all_moves(board: &Board, move_gen_masks: &MoveGenMasks) -> Vec<Move> {
@@ -489,7 +384,7 @@ mod test_move_calculation {
     }
 
     #[test]
-    fn test_is_square_in_check() {
+    fn test_is_square_attacked() {
         let board = Board::from_fen(
             "r1bqkbnr/pp1p1ppp/2n1p3/2p5/4P3/2N2N2/PPPP1PPP/R1BQKB1R w KQkq - 0 4",
             &HASHER,
@@ -501,14 +396,14 @@ mod test_move_calculation {
 
         assert!(in_check_positions.into_iter().all(|square_str| {
             let square = Square::from_str(square_str).unwrap();
-            is_square_in_check(&square, &board, &move_gen_masks)
+            is_square_attacked(&square, &board, &move_gen_masks)
         }));
 
         let not_in_check_positions = ["a3", "g4", "e4", "h5"];
 
         assert!(!not_in_check_positions.into_iter().any(|square_str| {
             let square = Square::from_str(square_str).unwrap();
-            is_square_in_check(&square, &board, &move_gen_masks)
+            is_square_attacked(&square, &board, &move_gen_masks)
         }));
     }
 

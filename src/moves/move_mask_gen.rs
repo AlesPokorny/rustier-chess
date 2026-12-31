@@ -4,7 +4,11 @@ use std::fs::File;
 
 use crate::{
     magic::magics::{BISHOP_MAGICS, ROOK_MAGICS},
-    types::{bitboard::BitBoard, piece::Pieces, square::Square},
+    types::{
+        bitboard::BitBoard,
+        piece::{Color, Pieces},
+        square::Square,
+    },
 };
 
 const MOVES_FOLDER_PATH: &str = "./data/moves/";
@@ -18,6 +22,7 @@ pub struct MoveGenMasks {
     pub knight_moves: Vec<BitBoard>,
     pub rook_moves: Vec<Vec<BitBoard>>,
     pub bishop_moves: Vec<Vec<BitBoard>>,
+    pub pawn_attacks: [[BitBoard; 64]; 2],
 }
 
 impl MoveGenMasks {
@@ -27,8 +32,30 @@ impl MoveGenMasks {
             knight_moves: deserialize(include_bytes!("../../data/moves/knight.bin")).unwrap(),
             rook_moves: deserialize(include_bytes!("../../data/moves/rook.bin")).unwrap(),
             bishop_moves: deserialize(include_bytes!("../../data/moves/bishop.bin")).unwrap(),
+            pawn_attacks: generate_pawn_attacks(),
         }
     }
+}
+
+fn generate_pawn_attacks() -> [[BitBoard; 64]; 2] {
+    let mut attacks = [[BitBoard::zeros(); 64]; 2];
+
+    for (color, direction) in [(Color::WHITE, 1_i8), (Color::BLACK, -1)] {
+        for square_i in 0..64 {
+            let square = Square::new(square_i);
+            let rank = square.get_rank() as i8 + direction;
+
+            for file_offset in [-1, 1] {
+                let file = square.get_file() as i8 + file_offset;
+                if (0..8).contains(&rank) && (0..8).contains(&file) {
+                    attacks[color][square.as_usize()]
+                        .set_one(&Square::new((rank * 8 + file) as u8));
+                }
+            }
+        }
+    }
+
+    attacks
 }
 
 fn generate_knight_moves(square: &Square) -> BitBoard {

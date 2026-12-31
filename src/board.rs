@@ -4,7 +4,7 @@ use std::ops::{Add, Sub};
 
 use crate::moves::move_mask_gen::MoveGenMasks;
 use crate::moves::moves_calculation::{
-    get_all_moves, get_check_info, get_king_danger_squares, get_pin_masks, is_square_in_check,
+    get_all_moves, get_check_info, get_king_danger_squares, get_pin_masks, is_square_attacked,
 };
 use crate::moves::moves_utils::{Move, UnmakeMoveHelper, UnmakeNullMoveHelper};
 use crate::types::state::{
@@ -82,7 +82,7 @@ impl Board {
 
     pub fn is_check(&self, move_gen_masks: &MoveGenMasks) -> bool {
         let king_square = self.pieces[self.state.turn][Pieces::KING].get_one();
-        is_square_in_check(&king_square, self, move_gen_masks)
+        is_square_attacked(&king_square, self, move_gen_masks)
     }
 
     pub fn is_insufficient_material(&self) -> bool {
@@ -137,7 +137,7 @@ impl Board {
             if is_en_passant_capture {
                 let unmake_move_helper = self.make_move(the_move, hasher);
                 self.state.change_turn();
-                let still_in_check = is_square_in_check(
+                let still_in_check = is_square_attacked(
                     &self.pieces[self.state.turn][Pieces::KING].get_one(),
                     self,
                     move_gen_masks,
