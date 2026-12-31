@@ -13,11 +13,13 @@ static PASSED_PAWN_EG: [i32; 8] = [0, 3, 7, 13, 22, 33, 50, 0];
 
 pub struct Pawns {
     passed_pawn_masks: [[BitBoard; 64]; 2],
+    file_mask: [[BitBoard; 64]; 2],
 }
 
 impl Default for Pawns {
     fn default() -> Self {
         let mut passed_pawn_masks = [[BitBoard::zeros(); 64]; 2];
+        let mut file_mask = [[BitBoard::zeros(); 64]; 2];
 
         for square_i in 0..64 {
             let square = Square::new(square_i);
@@ -36,15 +38,24 @@ impl Default for Pawns {
                 for rank_i in square_rank + 1..8 {
                     let new_square = Square::new(rank_i * 8 + new_file);
                     passed_pawn_masks[Color::WHITE][square_i as usize].set_one(&new_square);
+                    if i == 0 {
+                        file_mask[Color::WHITE][square_i as usize].set_one(&new_square);
+                    }
                 }
                 for rank_i in 1..square_rank {
                     let new_square = Square::new(rank_i * 8 + new_file);
                     passed_pawn_masks[Color::BLACK][square_i as usize].set_one(&new_square);
+                    if i == 0 {
+                        file_mask[Color::BLACK][square_i as usize].set_one(&new_square);
+                    }
                 }
             }
         }
 
-        Self { passed_pawn_masks }
+        Self {
+            passed_pawn_masks,
+            file_mask,
+        }
     }
 }
 
@@ -59,7 +70,8 @@ impl Pawns {
             for pawn_square in my_pawns.get_ones() {
                 if (self.passed_pawn_masks[color][pawn_square.as_usize()] & enemy_pawns).is_empty()
                 {
-                    let rank = if color == Color::WHITE {
+                    let pawn_file = pawn_square.get_file();
+                    let relative_rank = if color == Color::WHITE {
                         pawn_square.get_rank() as usize
                     } else {
                         7 - pawn_square.get_rank() as usize
@@ -71,14 +83,33 @@ impl Pawns {
                         pawn_square.get_rank() - 1
                     };
 
-                    if board.pieces[color][Pieces::PAWN]
-                        .read_square(&Square::new(pawn_square.get_file() + blocking_rank * 8))
+                    if !(board.pieces[color][Pieces::PAWN]
+                        & self.file_mask[color][pawn_square.as_usize()])
+                    .is_empty()
                     {
                         continue;
                     }
 
-                    mg[color] += PASSED_PAWN_MG[rank];
-                    eg[color] += PASSED_PAWN_EG[rank];
+                    let my_king_square = board.pieces[color][Pieces::KING].get_one();
+                    let enemy_king_square = board.pieces[color ^ 1][Pieces::KING].get_one();
+
+                    let my_king_distance = my_king_square
+                        .get_file()
+                        .abs_diff(pawn_file)
+                        .max(my_king_square.get_rank().abs_diff(blocking_rank))
+                        as i32;
+                    let enemy_king_distance = enemy_king_square
+                        .get_file()
+                        .abs_diff(pawn_file)
+                        .max(enemy_king_square.get_rank().abs_diff(blocking_rank))
+                        as i32;
+
+                    let king_distance_score = enemy_king_distance * 5 - my_king_distance * 2;
+                    let king_rank_weight = (relative_rank as i32 - 2).max(0);
+
+                    mg[color] += PASSED_PAWN_MG[relative_rank];
+                    eg[color] +=
+                        PASSED_PAWN_EG[relative_rank] + king_distance_score * king_rank_weight;
                 }
             }
         }
@@ -130,7 +161,7 @@ mod test_pawns {
         assert_passed_score(
             "4k3/8/8/3pP3/8/8/8/4K3 w - - 0 1",
             PASSED_PAWN_MG[4] - PASSED_PAWN_MG[3],
-            PASSED_PAWN_EG[4] - PASSED_PAWN_EG[3],
+            PASSED_PAWN_EG[4] - PASSED_PAWN_EG[3] - 7,
         );
         assert_passed_score(
             "4k3/6p1/8/4P3/8/8/8/4K3 w - - 0 1",
@@ -140,7 +171,7 @@ mod test_pawns {
         assert_passed_score(
             "4k3/8/7p/P7/8/8/8/4K3 w - - 0 1",
             PASSED_PAWN_MG[4] - PASSED_PAWN_MG[2],
-            PASSED_PAWN_EG[4] - PASSED_PAWN_EG[2],
+            PASSED_PAWN_EG[4] - PASSED_PAWN_EG[2] + 20,
         );
     }
 }
