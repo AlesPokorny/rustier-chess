@@ -113,9 +113,7 @@ impl Pawns {
                 }
             }
         }
-        let mg_score = mg[board.state.turn] - mg[board.state.opponent];
-        let eg_score = eg[board.state.turn] - eg[board.state.opponent];
-        Score::new(mg_score, eg_score)
+        Score::from_mg_eg_arrays(mg, eg, board.state.turn)
     }
 }
 

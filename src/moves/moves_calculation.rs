@@ -207,12 +207,20 @@ fn get_king_moves(
     get_castling_moves(square, board, move_gen_masks, moves);
 }
 
-fn rook_attacks(square: &Square, occupancy: BitBoard, move_gen_masks: &MoveGenMasks) -> BitBoard {
+pub fn rook_attacks(
+    square: &Square,
+    occupancy: BitBoard,
+    move_gen_masks: &MoveGenMasks,
+) -> BitBoard {
     let magic = &ROOK_MAGICS[square.as_usize()];
     move_gen_masks.rook_moves[square.as_usize()][magic.get_index(occupancy)]
 }
 
-fn bishop_attacks(square: &Square, occupancy: BitBoard, move_gen_masks: &MoveGenMasks) -> BitBoard {
+pub fn bishop_attacks(
+    square: &Square,
+    occupancy: BitBoard,
+    move_gen_masks: &MoveGenMasks,
+) -> BitBoard {
     let magic = &BISHOP_MAGICS[square.as_usize()];
     move_gen_masks.bishop_moves[square.as_usize()][magic.get_index(occupancy)]
 }

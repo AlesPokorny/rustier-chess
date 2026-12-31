@@ -261,7 +261,7 @@ impl Bot {
         let mut best_value = if is_in_check {
             -CHECKMATE_SCORE + ply
         } else {
-            self.evaluation.calculate_score(board)
+            self.evaluation.calculate_score(board, move_gen_masks)
         };
         if !is_in_check && best_value >= beta {
             return (best_value, 1);

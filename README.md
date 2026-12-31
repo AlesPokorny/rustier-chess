@@ -6,9 +6,7 @@
  - [ ] Proper evaluation function (https://www.chessprogramming.org/Evaluation)
    - [X] Move ordering
    - [X] PeSTO
-   - [ ] Mobility
-     - [X] Basic mobility
-     - [ ] Something smart ish?
+   - [X] Mobility
    - [ ] King Safety
  - [ ] UCI (https://www.wbec-ridderkerk.nl/html/UCIProtocol.html)
    - [X] ish

@@ -2,7 +2,8 @@ use std::ops::Add;
 
 use crate::{
     board::Board,
-    bots::eval::{pawns::Pawns, pesto::PeSTO},
+    bots::eval::{mobility::calculate_mobility_score, pawns::Pawns, pesto::PeSTO},
+    moves::move_mask_gen::MoveGenMasks,
 };
 
 #[derive(Default)]
@@ -20,6 +21,13 @@ impl Score {
         let mg_phase = game_phase.min(24);
         let eg_phase = 24 - mg_phase;
         (self.mg * mg_phase + self.eg * eg_phase) / 24
+    }
+
+    pub fn from_mg_eg_arrays(mg: [i32; 2], eg: [i32; 2], turn: usize) -> Self {
+        Self {
+            mg: mg[turn] - mg[turn ^ 1],
+            eg: eg[turn] - eg[turn ^ 1],
+        }
     }
 }
 
@@ -40,11 +48,12 @@ pub struct Evaluation {
 }
 
 impl Evaluation {
-    pub fn calculate_score(&self, board: &Board) -> i32 {
+    pub fn calculate_score(&self, board: &Board, move_gen_masks: &MoveGenMasks) -> i32 {
         let (pesto_score, game_phase) = self.pesto.calculate_score(board);
         let pawns_score = self.pawns.calculate_score(board);
+        let mobility_score = calculate_mobility_score(board, move_gen_masks);
 
-        (pesto_score + pawns_score).total_score(game_phase)
+        (pesto_score + pawns_score + mobility_score).total_score(game_phase)
     }
 }
 
@@ -94,7 +103,7 @@ mod test_evaluation {
 
     fn evaluate(fen: &str) -> i32 {
         let board = Board::from_fen(fen, &ZobristHasher::load()).unwrap();
-        Evaluation::default().calculate_score(&board)
+        Evaluation::default().calculate_score(&board, &MoveGenMasks::load())
     }
 
     #[test]
