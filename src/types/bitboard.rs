@@ -94,6 +94,10 @@ impl BitBoard {
     pub fn shift_left(&self, n: u8) -> Self {
         Self(self.0 >> n)
     }
+
+    pub fn count_ones(&self) -> u32 {
+        self.0.count_ones()
+    }
 }
 
 impl fmt::Display for BitBoard {

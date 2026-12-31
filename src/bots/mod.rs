@@ -1,4 +1,4 @@
 pub mod bot;
+mod eval;
 mod openings;
-mod pesto;
 pub mod time_control;

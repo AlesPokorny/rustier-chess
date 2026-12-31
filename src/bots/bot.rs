@@ -13,13 +13,13 @@ use rand::{rng, rngs::ThreadRng};
 
 use crate::{
     board::Board,
-    bots::openings::OpeningBook,
+    bots::{eval::evaluation::Evaluation, openings::OpeningBook},
     moves::{move_mask_gen::MoveGenMasks, moves_utils::Move},
     types::piece::{Pieces, PIECE_VALUES_SETTING},
     utils::zobrist::{ZobristBuildHasher, ZobristHash, ZobristHasher},
 };
 
-use super::{pesto::PeSTO, time_control::TimeControl};
+use super::time_control::TimeControl;
 
 const MIN_VALUE: i32 = -1_000_000;
 const MAX_VALUE: i32 = 1_000_000;
@@ -98,7 +98,7 @@ pub struct Bot {
     max_depth: u8,
     limits: SearchLimits,
     node_stop: Option<u64>,
-    pesto: PeSTO,
+    evaluation: Evaluation,
     time_control: TimeControl,
     opening_book: OpeningBook,
     own_book: bool,
@@ -125,7 +125,7 @@ impl Bot {
             max_depth,
             limits: SearchLimits::default(),
             node_stop: None,
-            pesto: PeSTO::default(),
+            evaluation: Evaluation::default(),
             time_control,
             opening_book: OpeningBook::load(),
             own_book: true,
@@ -261,7 +261,7 @@ impl Bot {
         let mut best_value = if is_in_check {
             -CHECKMATE_SCORE + ply
         } else {
-            self.pesto.calculate_score(board)
+            self.evaluation.calculate_score(board)
         };
         if !is_in_check && best_value >= beta {
             return (best_value, 1);

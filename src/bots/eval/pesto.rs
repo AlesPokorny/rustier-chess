@@ -1,6 +1,6 @@
 // https://www.chessprogramming.org/PeSTO%27s_Evaluation_Function
 
-use crate::{board::Board, types::piece::Pieces};
+use crate::{board::Board, bots::eval::evaluation::Score, types::piece::Pieces};
 
 static PESTO_GAME_PHASE_INC: [i32; 6] = [4, 2, 1, 1, 0, 0];
 
@@ -189,7 +189,7 @@ impl PeSTO {
         }
     }
 
-    pub fn calculate_score(&self, board: &Board) -> i32 {
+    pub fn calculate_score(&self, board: &Board) -> (Score, i32) {
         let mut mg: [i32; 2] = [0; 2];
         let mut eg: [i32; 2] = [0; 2];
         let mut game_phase: i32 = 0;
@@ -207,9 +207,7 @@ impl PeSTO {
 
         let mg_score = mg[board.state.turn] - mg[board.state.opponent];
         let eg_score = eg[board.state.turn] - eg[board.state.opponent];
-        let mg_phase = game_phase.min(24);
-        let eg_phase = 24 - mg_phase;
 
-        (mg_score * mg_phase + eg_score * eg_phase) / 24
+        (Score::new(mg_score, eg_score), game_phase)
     }
 }
