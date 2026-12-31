@@ -65,6 +65,18 @@ impl Pawns {
                         7 - pawn_square.get_rank() as usize
                     };
 
+                    let blocking_rank = if color == Color::WHITE {
+                        pawn_square.get_rank() + 1
+                    } else {
+                        pawn_square.get_rank() - 1
+                    };
+
+                    if board.pieces[color][Pieces::PAWN]
+                        .read_square(&Square::new(pawn_square.get_file() + blocking_rank * 8))
+                    {
+                        continue;
+                    }
+
                     mg[color] += PASSED_PAWN_MG[rank];
                     eg[color] += PASSED_PAWN_EG[rank];
                 }
