@@ -7,3 +7,4 @@ rustier-chess-bin*.*
 data/openings/book.bin
 
 notes.txt
+*.pgn
