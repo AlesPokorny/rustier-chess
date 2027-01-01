@@ -3,7 +3,8 @@ use std::ops::Add;
 use crate::{
     board::Board,
     bots::eval::{
-        king_safety::KingSafety, mobility::calculate_mobility_score, pawns::Pawns, pesto::PeSTO,
+        attacks::Attacks, king_safety::KingSafety, mobility::calculate_mobility_score,
+        pawns::Pawns, pesto::PeSTO,
     },
     moves::move_mask_gen::MoveGenMasks,
 };
@@ -54,19 +55,20 @@ impl Evaluation {
     pub fn calculate_score(&self, board: &Board, move_gen_masks: &MoveGenMasks) -> i32 {
         let (pesto_score, game_phase) = self.pesto.calculate_score(board);
         let pawns_score = self.pawns.calculate_score(board);
-        let mobility_score = calculate_mobility_score(board, move_gen_masks);
-        let king_safety = self.king_safety.calculate_score(board);
+        let attacks = Attacks::new(board, move_gen_masks);
+        let mobility_score = calculate_mobility_score(board, move_gen_masks, &attacks);
+        let king_safety = self.king_safety.calculate_score(board, &attacks);
 
         (pesto_score + pawns_score + mobility_score + king_safety).total_score(game_phase)
     }
 }
 
-impl Default for Evaluation {
-    fn default() -> Self {
+impl Evaluation {
+    pub fn new(move_gen_masks: &MoveGenMasks) -> Self {
         Self {
             pesto: PeSTO::default(),
             pawns: Pawns::default(),
-            king_safety: KingSafety::default(),
+            king_safety: KingSafety::new(move_gen_masks),
         }
     }
 }
@@ -107,8 +109,9 @@ mod test_evaluation {
     }
 
     fn evaluate(fen: &str) -> i32 {
+        let move_gen_mask = MoveGenMasks::load();
         let board = Board::from_fen(fen, &ZobristHasher::load()).unwrap();
-        Evaluation::default().calculate_score(&board, &MoveGenMasks::load())
+        Evaluation::new(&move_gen_mask).calculate_score(&board, &move_gen_mask)
     }
 
     #[test]

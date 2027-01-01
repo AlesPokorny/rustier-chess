@@ -72,7 +72,7 @@ fn mega_nodes_per_second(nodes: u64, time: Duration) -> f64 {
 fn main() {
     let hasher = ZobristHasher::load();
     let move_gen_masks = MoveGenMasks::load();
-    let mut bot = Bot::with_depth(DEPTH, TimeControl::max());
+    let mut bot = Bot::with_depth(DEPTH, TimeControl::max(), &move_gen_masks);
 
     let mut rows = Vec::new();
     for (name, fen) in POSITIONS {

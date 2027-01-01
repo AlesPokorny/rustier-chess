@@ -23,10 +23,12 @@ pub struct UCIGame {
 impl UCIGame {
     pub fn new() -> Self {
         let hasher = ZobristHasher::load();
+        let move_gen_masks = MoveGenMasks::load();
+        let bot = Bot::new(&move_gen_masks);
         Self {
-            move_gen_masks: MoveGenMasks::load(),
+            move_gen_masks,
             hasher: ZobristHasher::load(),
-            bot: Bot::default(),
+            bot,
             board: Board::new(&hasher),
             searching: Arc::new(AtomicBool::new(false)),
         }

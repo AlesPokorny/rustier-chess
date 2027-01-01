@@ -110,7 +110,11 @@ pub struct Bot {
 }
 
 impl Bot {
-    pub fn with_depth(max_depth: u8, time_control: TimeControl) -> Self {
+    pub fn with_depth(
+        max_depth: u8,
+        time_control: TimeControl,
+        move_gen_masks: &MoveGenMasks,
+    ) -> Self {
         let mut piece_values = [0; 6];
         for (piece, value) in PIECE_VALUES_SETTING {
             piece_values[piece] = value;
@@ -125,7 +129,7 @@ impl Bot {
             max_depth,
             limits: SearchLimits::default(),
             node_stop: None,
-            evaluation: Evaluation::default(),
+            evaluation: Evaluation::new(move_gen_masks),
             time_control,
             opening_book: OpeningBook::load(),
             own_book: true,
@@ -135,6 +139,10 @@ impl Bot {
             killers: [[Move::new(); 2]; 256],
             nodes_searched: 0,
         }
+    }
+
+    pub fn new(move_gen_masks: &MoveGenMasks) -> Self {
+        Self::with_depth(32, TimeControl::new(0, 0, 0, 0, Some(3000)), move_gen_masks)
     }
 
     pub fn nodes_searched(&self) -> u64 {
@@ -714,12 +722,6 @@ impl Bot {
     }
 }
 
-impl Default for Bot {
-    fn default() -> Self {
-        Self::with_depth(32, TimeControl::new(0, 0, 0, 0, Some(3000)))
-    }
-}
-
 #[cfg(test)]
 mod test_bot_evaluation {
     use super::*;
@@ -735,7 +737,7 @@ mod test_bot_evaluation {
             &hasher,
         )
         .unwrap();
-        let mut bot = Bot::with_depth(6, TimeControl::max());
+        let mut bot = Bot::with_depth(6, TimeControl::max(), &move_gen_masks);
 
         let best_move = bot
             .get_best_move(&mut board, &move_gen_masks, &hasher)
@@ -753,7 +755,7 @@ mod test_bot_evaluation {
             &hasher,
         )
         .unwrap();
-        let mut bot = Bot::with_depth(3, TimeControl::max());
+        let mut bot = Bot::with_depth(3, TimeControl::max(), &move_gen_masks);
 
         let best_move = bot.get_best_move(&mut board, &move_gen_masks, &hasher);
         assert!(best_move.is_none());
@@ -769,7 +771,7 @@ mod test_bot_evaluation {
             &hasher,
         )
         .unwrap();
-        let mut bot = Bot::default();
+        let mut bot = Bot::new(&move_gen_masks);
 
         let (_score, nodes_checked) = bot.quiescence(
             MIN_VALUE,
@@ -798,7 +800,7 @@ mod test_bot_evaluation {
         .unwrap();
         let mut time_control = TimeControl::max();
         time_control.set_move_time(300);
-        let mut bot = Bot::with_depth(5, time_control);
+        let mut bot = Bot::with_depth(5, time_control, &move_gen_masks);
         let best_move = bot
             .get_best_move(&mut board, &move_gen_masks, &hasher)
             .unwrap();
@@ -810,7 +812,7 @@ mod test_bot_evaluation {
         let move_gen_masks = MoveGenMasks::load();
         let hasher = ZobristHasher::load();
         let mut board = Board::from_fen("k7/5R2/6Q1/8/8/8/8/5K2 b - - 0 1", &hasher).unwrap();
-        let mut bot = Bot::with_depth(10, TimeControl::new(0, 0, 0, 0, Some(10)));
+        let mut bot = Bot::with_depth(10, TimeControl::new(0, 0, 0, 0, Some(10)), &move_gen_masks);
 
         let the_move = bot
             .get_best_move(&mut board, &move_gen_masks, &hasher)
@@ -842,7 +844,7 @@ mod test_bot_evaluation {
         let move_gen_masks = MoveGenMasks::load();
         let hasher = ZobristHasher::load();
         let mut board = Board::from_fen(fen, &hasher).unwrap();
-        let mut bot = Bot::with_depth(depth, TimeControl::max());
+        let mut bot = Bot::with_depth(depth, TimeControl::max(), &move_gen_masks);
         bot.get_best_move_for_depth(depth, &mut board, &move_gen_masks, &hasher, None)
             .0
     }
@@ -883,7 +885,8 @@ mod test_bot_evaluation {
 
     #[test]
     fn full_transposition_table_is_cleared_for_a_new_position() {
-        let mut bot = Bot::with_depth(1, TimeControl::max());
+        let move_gen_masks = MoveGenMasks::load();
+        let mut bot = Bot::with_depth(1, TimeControl::max(), &move_gen_masks);
         bot.max_entries = 2;
         bot.store(ZobristHash::new(1), entry());
         bot.store(ZobristHash::new(2), entry());
@@ -897,7 +900,8 @@ mod test_bot_evaluation {
 
     #[test]
     fn hash_size_is_clamped_and_empties_the_table() {
-        let mut bot = Bot::with_depth(1, TimeControl::max());
+        let move_gen_masks = MoveGenMasks::load();
+        let mut bot = Bot::with_depth(1, TimeControl::max(), &move_gen_masks);
         bot.store(ZobristHash::new(1), entry());
 
         bot.set_hash_size(0);
@@ -910,7 +914,8 @@ mod test_bot_evaluation {
 
     #[test]
     fn reset_forgets_the_previous_search() {
-        let mut bot = Bot::with_depth(1, TimeControl::max());
+        let move_gen_masks = MoveGenMasks::load();
+        let mut bot = Bot::with_depth(1, TimeControl::max(), &move_gen_masks);
         bot.store(ZobristHash::new(1), entry());
         bot.nodes_searched = 10;
 
@@ -922,9 +927,10 @@ mod test_bot_evaluation {
 
     #[test]
     fn disabled_own_book_gives_no_opening_move() {
+        let move_gen_masks = MoveGenMasks::load();
         let hasher = ZobristHasher::load();
         let board = Board::new(&hasher);
-        let mut bot = Bot::with_depth(1, TimeControl::max());
+        let mut bot = Bot::with_depth(1, TimeControl::max(), &move_gen_masks);
         bot.set_own_book(false);
         assert!(bot.get_opening_move(&board).is_none());
     }
@@ -934,7 +940,7 @@ mod test_bot_evaluation {
         let move_gen_masks = MoveGenMasks::load();
         let hasher = ZobristHasher::load();
         let mut board = Board::new(&hasher);
-        let mut bot = Bot::with_depth(4, TimeControl::max());
+        let mut bot = Bot::with_depth(4, TimeControl::max(), &move_gen_masks);
         bot.set_own_book(false);
 
         bot.set_limits(SearchLimits {
@@ -956,7 +962,7 @@ mod test_bot_evaluation {
         let move_gen_masks = MoveGenMasks::load();
         let hasher = ZobristHasher::load();
         let mut board = Board::new(&hasher);
-        let mut bot = Bot::with_depth(4, TimeControl::max());
+        let mut bot = Bot::with_depth(4, TimeControl::max(), &move_gen_masks);
         bot.set_own_book(false);
         bot.stop_handle().store(true, Ordering::Relaxed);
 
@@ -976,7 +982,7 @@ mod test_bot_evaluation {
             &hasher,
         )
         .unwrap();
-        let mut bot = Bot::with_depth(10, TimeControl::max());
+        let mut bot = Bot::with_depth(10, TimeControl::max(), &move_gen_masks);
         bot.set_own_book(false);
 
         let best_move = bot
