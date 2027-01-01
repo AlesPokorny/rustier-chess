@@ -632,11 +632,14 @@ impl Bot {
             );
 
             if is_mate {
-                self.stop_flag.store(true, Ordering::Relaxed);
-                time_thread.join().unwrap();
-                self.stop_flag.store(false, Ordering::Relaxed);
-                self.node_stop = None;
-                return Some(best_move);
+                let mate_distance = CHECKMATE_SCORE - best_score;
+                if depth >= mate_distance as u8 {
+                    self.stop_flag.store(true, Ordering::Relaxed);
+                    time_thread.join().unwrap();
+                    self.stop_flag.store(false, Ordering::Relaxed);
+                    self.node_stop = None;
+                    return Some(best_move);
+                }
             }
             results.push(best_move);
         }

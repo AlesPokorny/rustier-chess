@@ -29,7 +29,7 @@ impl Default for KingSafety {
 
                 for king_file in 0..8 {
                     if (3..=4).contains(&king_file) {
-                        continue
+                        continue;
                     }
 
                     let king_square = Square::from_file_and_rank(king_file as u8, king_rank as u8);
