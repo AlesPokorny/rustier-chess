@@ -2,7 +2,9 @@ use std::ops::Add;
 
 use crate::{
     board::Board,
-    bots::eval::{mobility::calculate_mobility_score, pawns::Pawns, pesto::PeSTO},
+    bots::eval::{
+        king_safety::KingSafety, mobility::calculate_mobility_score, pawns::Pawns, pesto::PeSTO,
+    },
     moves::move_mask_gen::MoveGenMasks,
 };
 
@@ -45,6 +47,7 @@ impl Add for Score {
 pub struct Evaluation {
     pesto: PeSTO,
     pawns: Pawns,
+    king_safety: KingSafety,
 }
 
 impl Evaluation {
@@ -52,8 +55,9 @@ impl Evaluation {
         let (pesto_score, game_phase) = self.pesto.calculate_score(board);
         let pawns_score = self.pawns.calculate_score(board);
         let mobility_score = calculate_mobility_score(board, move_gen_masks);
+        let king_safety = self.king_safety.calculate_score(board);
 
-        (pesto_score + pawns_score + mobility_score).total_score(game_phase)
+        (pesto_score + pawns_score + mobility_score + king_safety).total_score(game_phase)
     }
 }
 
@@ -62,6 +66,7 @@ impl Default for Evaluation {
         Self {
             pesto: PeSTO::default(),
             pawns: Pawns::default(),
+            king_safety: KingSafety::default(),
         }
     }
 }

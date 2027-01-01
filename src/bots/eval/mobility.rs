@@ -42,7 +42,8 @@ pub fn calculate_mobility_score(board: &Board, move_gen_masks: &MoveGenMasks) ->
                     }
                     _ => unreachable!(),
                 };
-                let n_moves = (attacks & targets).count_ones() as i32 - MOBILITY_SCORE_ADJUSTMENT[piece];
+                let n_moves =
+                    (attacks & targets).count_ones() as i32 - MOBILITY_SCORE_ADJUSTMENT[piece];
 
                 mg[color] += n_moves * MOBILITY_SCORES_MG[piece];
                 eg[color] += n_moves * MOBILITY_SCORES_EG[piece];

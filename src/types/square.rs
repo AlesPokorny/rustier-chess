@@ -47,6 +47,10 @@ impl Square {
     pub fn get_file(&self) -> u8 {
         self.0 % 8
     }
+
+    pub fn from_file_and_rank(file: u8, rank: u8) -> Self {
+        Self::new(file + rank * 8)
+    }
 }
 
 impl FromStr for Square {
